@@ -1,0 +1,22 @@
+{
+  "name": "app-gira",
+  "version": "1.0.0",
+  "private": true,
+  "description": "App GIRA - Sistema integral de reciclaje y Recipuntos (Capacitor)",
+  "scripts": {
+    "build": "tailwindcss -c tailwind.config.js -i src/input.css -o www/tailwind.css --minify",
+    "sync": "npm run build && cap sync android",
+    "open": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.1",
+    "@capacitor/core": "^8.7.1",
+    "@capacitor/filesystem": "^8.1.6",
+    "@capacitor/share": "^8.0.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.1",
+    "@fontsource/inter": "^5.3.2",
+    "tailwindcss": "^3.4.17"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "appId": "ec.gira.recicla",
+  "appName": "App GIRA",
+  "webDir": "www",
+  "android": { "allowMixedContent": false }
+}

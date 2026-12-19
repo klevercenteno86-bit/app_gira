@@ -1,0 +1,2827 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <title>App GIRA | Transforma y gana reciclando</title>
+  <link rel="stylesheet" href="fonts.css" />
+  <link rel="stylesheet" href="tailwind.css" />
+  <meta name="theme-color" content="#F7CD2B" />
+  <style>
+    :root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+    html{scroll-padding-top:env(safe-area-inset-top,0px)}
+    body {
+      background-color: #FAF8F0;
+      color: #2A2823;
+      font-family: 'Inter', sans-serif;
+    }
+    .gira-wave-top {
+      border-bottom-left-radius: 2.25rem;
+      border-bottom-right-radius: 2.25rem;
+    }
+    .custom-scroll::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    .custom-scroll::-webkit-scrollbar-thumb {
+      background: #D4CEB8;
+      border-radius: 999px;
+    }
+    @media print {
+      body * {
+        visibility: hidden;
+      }
+      #printable-receipt, #printable-receipt * {
+        visibility: visible;
+      }
+      #printable-receipt {
+        position: fixed;
+        inset: 0;
+        background: white;
+        padding: 24px;
+        z-index: 9999;
+      }
+      .no-print {
+        display: none !important;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col antialiased selection:bg-[#F7CD2B] selection:text-[#2A2823]">
+
+  <!-- CONTENEDOR DE NOTIFICACIONES TOAST -->
+  <div id="toast-container" style="top:calc(1rem + env(safe-area-inset-top,0px))" class="fixed right-4 z-50 flex flex-col gap-2 max-w-sm w-[calc(100%-2rem)] pointer-events-none"></div>
+
+  <!-- MODAL UNIVERSAL (Comprobantes, Confirmaciones, Detalles) -->
+  <div id="app-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/60 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-3xl shadow-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto custom-scroll border-2 border-[#F7CD2B]">
+      <div id="modal-content" class="p-6"></div>
+    </div>
+  </div>
+
+  <!-- CONTENEDOR PRINCIPAL DE LA APLICACIÓN -->
+  <div id="app-root" class="flex-1 flex flex-col"></div>
+
+  <script>
+    /**
+     * ============================================================================
+     * APP GIRA — ARQUITECTURA DE DATOS LOCALES (localStorage) Y LÓGICA DEL SISTEMA
+     * Cumple restricciones v1:
+     * - Web App responsiva (sin app nativa, sin pagos online, sin GPS real, sin nube)
+     * - Base de datos local en localStorage con datos demo precargados
+     * - 3 Actores y 34 Casos de Uso (CU01 - CU34)
+     * ============================================================================
+     */
+
+    const STORAGE_KEY = 'app_gira_db_v1';
+
+    // SVG Reutilizables (Logotipo GIRA e Íconos)
+    const GIRA_LOGO_SVG = `
+      <svg class="w-9 h-9 shrink-0" viewBox="0 0 64 64" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <circle cx="32" cy="32" r="30" fill="#FFFFFF" stroke="#E5E0CC" stroke-width="2"/>
+        <!-- Pétalo Amarillo Superior -->
+        <path d="M32 10C24 10 18 16 18 23C18 27 21 30 25 30C29 30 32 26 32 21C32 16 36 13 40 15C38 12 35 10 32 10Z" fill="#F7CD2B"/>
+        <path d="M22 22C22 15.5 27.5 11 34 11C37.5 11 40.5 12.5 42.5 15" stroke="#F7CD2B" stroke-width="4.5" stroke-linecap="round"/>
+        <!-- Pétalo Verde Izquierdo -->
+        <path d="M14 35C14 42 19.5 48 26.5 48C29.5 48 32 46.5 33.5 44.5" stroke="#58A636" stroke-width="4.5" stroke-linecap="round"/>
+        <path d="M15 27C13 31 13.5 36 16.5 39.5" stroke="#58A636" stroke-width="4.5" stroke-linecap="round"/>
+        <!-- Pétalo Turquesa Derecho -->
+        <path d="M49 26C51 32 48.5 40 42.5 44C39.5 46 36 46.5 33 45.5" stroke="#2EB5C0" stroke-width="4.5" stroke-linecap="round"/>
+        <path d="M44 19C47.5 22 49.5 26 49.5 30.5" stroke="#2EB5C0" stroke-width="4.5" stroke-linecap="round"/>
+        <circle cx="32" cy="31" r="4.5" fill="#2E6B24"/>
+      </svg>
+    `;
+
+    const RECIPUNTO_COIN_SVG = `
+      <svg class="w-6 h-6 inline-block shrink-0" viewBox="0 0 40 40" fill="none">
+        <circle cx="20" cy="20" r="18" fill="#F5F2E6" stroke="#B8B29C" stroke-width="2.5"/>
+        <circle cx="20" cy="20" r="13" fill="#2A2823"/>
+        <path d="M12 14C15 10 25 10 28 14" stroke="#F7CD2B" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M11 22C12 27 17 30 21 29" stroke="#58A636" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M29 21C29 26 25 29 21 29" stroke="#2EB5C0" stroke-width="2.5" stroke-linecap="round"/>
+        <text x="20" y="22.5" text-anchor="middle" fill="#FFFFFF" font-size="7" font-weight="800" font-family="Inter">G</text>
+      </svg>
+    `;
+
+    // Datos iniciales precargados (Seed Data)
+    function getInitialDatabase() {
+      return {
+        currentUser: null,
+        users: [
+          {
+            id: 'u-carlos',
+            cedula: '1723456789',
+            nombre: 'Carlos Rodríguez',
+            email: 'carlos.rodriguez@ejemplo.ec',
+            telefono: '0991234567',
+            ciudad: 'Quito',
+            sector: 'La Carolina / Iñaquito',
+            password: '123',
+            role: 'usuario',
+            activo: true,
+            puntos: 185,
+            kgAcumulados: 24.5,
+            fechaRegistro: '2026-01-12'
+          },
+          {
+            id: 'u-maria',
+            cedula: '0918273645',
+            nombre: 'María Fernanda Paredes',
+            email: 'maria.paredes@ejemplo.ec',
+            telefono: '0987654321',
+            ciudad: 'Guayaquil',
+            sector: 'Kennedy / Mall del Sol',
+            password: '123',
+            role: 'usuario',
+            activo: true,
+            puntos: 320,
+            kgAcumulados: 38.0,
+            fechaRegistro: '2026-01-18'
+          },
+          {
+            id: 'op-1',
+            cedula: '1711111111',
+            nombre: 'Andrés Morales (Operador Punto GIRA)',
+            email: 'operador@gira.ec',
+            telefono: '0990001122',
+            ciudad: 'Quito',
+            puntoAsignado: 'Punto GIRA Megamaxi 6 de Diciembre',
+            password: '123',
+            role: 'operador',
+            activo: true,
+            puntos: 0,
+            kgAcumulados: 0,
+            fechaRegistro: '2025-11-01'
+          },
+          {
+            id: 'adm-1',
+            cedula: '1700000000',
+            nombre: 'Valeria Cevallos (Admin GIRA)',
+            email: 'admin@gira.ec',
+            telefono: '0999990000',
+            ciudad: 'Quito',
+            password: '123',
+            role: 'admin',
+            activo: true,
+            puntos: 0,
+            kgAcumulados: 0,
+            fechaRegistro: '2025-10-01'
+          }
+        ],
+        materials: [
+          {
+            id: 'mat-pet',
+            nombre: 'Botellas PET',
+            categoria: 'Plásticos',
+            puntosPorKg: 10,
+            instrucciones: 'Vacías, aplastadas, sin líquidos y preferiblemente con tapa.',
+            color: '#2EB5C0',
+            icon: '🧴',
+            activo: true
+          },
+          {
+            id: 'mat-carton',
+            nombre: 'Cartón y Papel Limpio',
+            categoria: 'Papel y Cartón',
+            puntosPorKg: 8,
+            instrucciones: 'Seco, plegado y libre de grasa o restos de comida.',
+            color: '#E0B516',
+            icon: '📦',
+            activo: true
+          },
+          {
+            id: 'mat-aluminio',
+            nombre: 'Latas de Aluminio',
+            categoria: 'Metales',
+            puntosPorKg: 25,
+            instrucciones: 'Enjuagadas y compactadas sin residuos orgánicos.',
+            color: '#58A636',
+            icon: '🥫',
+            activo: true
+          },
+          {
+            id: 'mat-vidrio',
+            nombre: 'Envases de Vidrio',
+            categoria: 'Vidrio',
+            puntosPorKg: 6,
+            instrucciones: 'Botellas y frascos enteros, limpios y sin tapas metálicas.',
+            color: '#2E6B24',
+            icon: '🍾',
+            activo: true
+          },
+          {
+            id: 'mat-tetrapak',
+            nombre: 'Envases Tetra Pak',
+            categoria: 'Multicapa',
+            puntosPorKg: 12,
+            instrucciones: 'Abiertos, enjuagados, escurridos y aplastados.',
+            color: '#F7CD2B',
+            icon: '🧃',
+            activo: true
+          },
+          {
+            id: 'mat-raee',
+            nombre: 'Pequeños Electrónicos / Cables',
+            categoria: 'Especiales',
+            puntosPorKg: 30,
+            instrucciones: 'Cargadores, celulares en desuso o cables sin baterías sulfatadas.',
+            color: '#2A2823',
+            icon: '🔌',
+            activo: true
+          }
+        ],
+        rewards: [
+          {
+            id: 'rew-1',
+            titulo: 'Bono $3 Supermaxi / Akí',
+            descripcion: 'Cupón canjeable en cadenas afiliadas de Corporación Favorita.',
+            costoPuntos: 120,
+            stock: 25,
+            categoria: 'Alimentación',
+            badge: 'Popular',
+            activo: true
+          },
+          {
+            id: 'rew-2',
+            titulo: 'Bolsa Reutilizable GIRA Edición Verde',
+            descripcion: 'Bolsa ecológica resistente fabricada con material 100% reciclado.',
+            costoPuntos: 60,
+            stock: 40,
+            categoria: 'Eco-Productos',
+            badge: 'Eco',
+            activo: true
+          },
+          {
+            id: 'rew-3',
+            titulo: 'Termo Térmico Acero Inoxidable 500ml',
+            descripcion: 'Mantén tus bebidas frías o calientes evitando botellas de un solo uso.',
+            costoPuntos: 200,
+            stock: 12,
+            categoria: 'Estilo de Vida',
+            badge: 'Top',
+            activo: true
+          },
+          {
+            id: 'rew-4',
+            titulo: 'Kit Huerta Urbana (Semillas + Maceta)',
+            descripcion: 'Incluye semillas orgánicas de albahaca, cilantro y sustrato.',
+            costoPuntos: 90,
+            stock: 18,
+            categoria: 'Hogar Verde',
+            badge: 'Nuevo',
+            activo: true
+          },
+          {
+            id: 'rew-5',
+            titulo: '2x1 Entradas Cine / Cultura Verde',
+            descripcion: 'Válido de lunes a jueves en salas participantes.',
+            costoPuntos: 150,
+            stock: 8,
+            categoria: 'Entretenimiento',
+            badge: 'Limitado',
+            activo: true
+          }
+        ],
+        puntosGira: [
+          {
+            id: 'pg-1',
+            ciudad: 'Quito',
+            nombre: 'Punto GIRA Megamaxi 6 de Diciembre',
+            direccion: 'Av. 6 de Diciembre y Portugal, parqueadero subsuelo 1',
+            horario: 'Lun a Dom: 09:00 - 19:00',
+            materiales: 'PET, Cartón, Vidrio, Aluminio, Tetra Pak, Pilas',
+            x: 62,
+            y: 34
+          },
+          {
+            id: 'pg-2',
+            ciudad: 'Quito',
+            nombre: 'Punto GIRA Supermaxi El Bosque',
+            direccion: 'Av. Occidental y Edmundo Carvajal',
+            horario: 'Lun a Sáb: 09:30 - 18:30',
+            materiales: 'PET, Cartón, Vidrio, Aluminio, Aceite usado',
+            x: 34,
+            y: 28
+          },
+          {
+            id: 'pg-3',
+            ciudad: 'Quito',
+            nombre: 'Punto GIRA Gran Akí Quitumbe',
+            direccion: 'Av. Cóndor Ñan y Lira Ñan, Sur de Quito',
+            horario: 'Lun a Dom: 09:00 - 18:00',
+            materiales: 'PET, Cartón, Aluminio, Tetra Pak',
+            x: 42,
+            y: 78
+          },
+          {
+            id: 'pg-4',
+            ciudad: 'Quito',
+            nombre: 'Punto GIRA Supermaxi Cumbayá',
+            direccion: 'Av. Interoceánica Km 12, Plaza del Valle',
+            horario: 'Lun a Dom: 09:00 - 19:00',
+            materiales: 'Todos los materiales reciclables GIRA',
+            x: 82,
+            y: 46
+          },
+          {
+            id: 'pg-5',
+            ciudad: 'Guayaquil',
+            nombre: 'Punto GIRA Mall del Sol',
+            direccion: 'Av. Constitución y Juan Tanca Marengo',
+            horario: 'Lun a Dom: 10:00 - 20:00',
+            materiales: 'PET, Cartón, Aluminio, Vidrio, Tetra Pak',
+            x: 52,
+            y: 42
+          },
+          {
+            id: 'pg-6',
+            ciudad: 'Guayaquil',
+            nombre: 'Punto GIRA Parque Samanes / Alborada',
+            direccion: 'Av. Francisco de Orellana, Norte',
+            horario: 'Mar a Dom: 09:00 - 18:00',
+            materiales: 'PET, Cartón, Aluminio, Electrónicos pequeños',
+            x: 58,
+            y: 22
+          },
+          {
+            id: 'pg-7',
+            ciudad: 'Guayaquil',
+            nombre: 'Punto GIRA Megamaxi Los Ceibos',
+            direccion: 'Av. del Bombero Km 6.5',
+            horario: 'Lun a Dom: 09:00 - 19:00',
+            materiales: 'Todos los materiales reciclables GIRA',
+            x: 24,
+            y: 54
+          },
+          {
+            id: 'pg-8',
+            ciudad: 'Guayaquil',
+            nombre: 'Punto GIRA Gran Akí Sur / La Pradera',
+            direccion: 'Av. 25 de Julio y Ernesto Albán',
+            horario: 'Lun a Sáb: 09:00 - 18:00',
+            materiales: 'PET, Cartón, Aluminio, Vidrio',
+            x: 60,
+            y: 79
+          }
+        ],
+        medals: [
+          { id: 'm1', nombre: 'Mundo GIRA', minKg: 1, icon: '🌍', desc: 'Primera entrega verificada en Punto GIRA' },
+          { id: 'm2', nombre: 'Guardián de los ríos', minKg: 3, icon: '🌊', desc: 'Evitaste plásticos en cuencas hídricas (3 kg)' },
+          { id: 'm3', nombre: 'Guardián del bosque húmedo', minKg: 5, icon: '🌳', desc: 'Protegiste la biodiversidad forestal (5 kg)' },
+          { id: 'm4', nombre: 'Guardián de los lagos', minKg: 8, icon: '🏔️', desc: 'Compromiso continuo con aguas limpias (8 kg)' },
+          { id: 'm5', nombre: 'Guardián de la selva', minKg: 10, icon: '🦜', desc: 'Más de 10 kg recuperados responsablemente' },
+          { id: 'm6', nombre: 'Guardián de los manglares', minKg: 12, icon: '🌱', desc: 'Defensor de ecosistemas costeros (12 kg)' },
+          { id: 'm7', nombre: 'Guardián de los páramos', minKg: 15, icon: '☁️', desc: 'Cuidado de fuentes de agua andinas (15 kg)' },
+          { id: 'm8', nombre: 'Guardián de las quebradas', minKg: 18, icon: '🏞️', desc: 'Recuperación urbana sostenible (18 kg)' },
+          { id: 'm9', nombre: 'Guardián de los volcanes', minKg: 20, icon: '🌋', desc: '20 kg transformados en economía circular' },
+          { id: 'm10', nombre: 'Embajador Circular', minKg: 22, icon: '♻️', desc: 'Referente comunitario de reciclaje (22 kg)' },
+          { id: 'm11', nombre: 'Héroe Cero Residuos', minKg: 24, icon: '🏅', desc: 'Alcanzaste 24 kg reciclados en GIRA' },
+          { id: 'm12', nombre: 'Guardián Galápagos', minKg: 35, icon: '🐢', desc: 'Meta avanzada: alcanza 35 kg reciclados' },
+          { id: 'm13', nombre: 'Leyenda Sostenible', minKg: 50, icon: '👑', desc: 'Meta máxima: alcanza 50 kg reciclados' }
+        ],
+        deliveries: [
+          {
+            id: 'REC-2026-001',
+            codigoComprobante: 'GIRA-88412',
+            userId: 'u-carlos',
+            userCedula: '1723456789',
+            userNombre: 'Carlos Rodríguez',
+            materialId: 'mat-pet',
+            materialNombre: 'Botellas PET',
+            pesoKg: 12.5,
+            puntosPorKg: 10,
+            totalPuntos: 125,
+            estado: 'Aprobado',
+            condiciones: ['Material limpio', 'Seco', 'Sin residuos orgánicos', 'Compactado'],
+            puntoNombre: 'Punto GIRA Megamaxi 6 de Diciembre',
+            operadorNombre: 'Andrés Morales',
+            fecha: '2026-12-10 14:20',
+            observacion: 'Entrega clasificada correctamente.'
+          },
+          {
+            id: 'REC-2026-002',
+            codigoComprobante: 'GIRA-88945',
+            userId: 'u-carlos',
+            userCedula: '1723456789',
+            userNombre: 'Carlos Rodríguez',
+            materialId: 'mat-carton',
+            materialNombre: 'Cartón y Papel Limpio',
+            pesoKg: 12.0,
+            puntosPorKg: 8,
+            totalPuntos: 96,
+            estado: 'Aprobado',
+            condiciones: ['Material limpio', 'Seco', 'Compactado'],
+            puntoNombre: 'Punto GIRA Megamaxi 6 de Diciembre',
+            operadorNombre: 'Andrés Morales',
+            fecha: '2026-12-14 10:15',
+            observacion: 'Cajas plegadas en buen estado.'
+          },
+          {
+            id: 'REC-2026-003',
+            codigoComprobante: 'SOL-90124',
+            userId: 'u-carlos',
+            userCedula: '1723456789',
+            userNombre: 'Carlos Rodríguez',
+            materialId: 'mat-pet',
+            materialNombre: 'Botellas PET',
+            pesoKg: 5.0,
+            puntosPorKg: 10,
+            totalPuntos: 50,
+            estado: 'Pendiente',
+            condiciones: ['Pre-registro ciudadano'],
+            puntoNombre: 'Punto GIRA Megamaxi 6 de Diciembre',
+            operadorNombre: 'Por asignar en recepción',
+            fecha: '2026-12-18 18:10',
+            observacion: 'Solicitud creada por el usuario desde App GIRA.'
+          },
+          {
+            id: 'REC-2026-004',
+            codigoComprobante: 'GIRA-89110',
+            userId: 'u-maria',
+            userCedula: '0918273645',
+            userNombre: 'María Fernanda Paredes',
+            materialId: 'mat-aluminio',
+            materialNombre: 'Latas de Aluminio',
+            pesoKg: 12.8,
+            puntosPorKg: 25,
+            totalPuntos: 320,
+            estado: 'Aprobado',
+            condiciones: ['Material limpio', 'Seco', 'Sin residuos orgánicos', 'Compactado'],
+            puntoNombre: 'Punto GIRA Mall del Sol',
+            operadorNombre: 'Andrés Morales',
+            fecha: '2026-12-16 16:40',
+            observacion: 'Excelente separación en fuente.'
+          }
+        ],
+        redemptions: [
+          {
+            id: 'CNJ-2026-101',
+            codigoRetiro: 'CANJE-GIRA-4519',
+            userId: 'u-carlos',
+            userCedula: '1723456789',
+            userNombre: 'Carlos Rodríguez',
+            rewardId: 'rew-2',
+            rewardTitulo: 'Bolsa Reutilizable GIRA Edición Verde',
+            puntosUsados: 60,
+            estado: 'Entregado',
+            fecha: '2026-12-12 11:05'
+          }
+        ],
+        auditLogs: [
+          {
+            id: 'LOG-1',
+            fecha: '2026-12-18 18:10',
+            actor: 'Carlos Rodríguez (Usuario)',
+            accion: 'CU06 - Solicitud de reciclaje',
+            detalle: 'Pre-registro de 5 kg de Botellas PET (50 Recipuntos estimados).'
+          },
+          {
+            id: 'LOG-2',
+            fecha: '2026-12-16 16:40',
+            actor: 'Andrés Morales (Operador)',
+            accion: 'CU18 - Reciclaje Aprobado',
+            detalle: 'Acreditados 320 Recipuntos a María Fernanda Paredes (12.8 kg Aluminio).'
+          }
+        ]
+      };
+    }
+
+    // Estado global reactivo respaldado por localStorage
+    let DB = loadDatabase();
+    let UI = {
+      authMode: 'login', // 'login' | 'register'
+      citizenTab: 'inicio', // 'inicio' | 'puntos' | 'solicitar' | 'historial' | 'recompensas' | 'medallas' | 'perfil'
+      selectedCityMap: 'Quito',
+      selectedPuntoId: 'pg-1',
+      operatorSearchCedula: '1723456789',
+      operatorFoundUser: null,
+      operatorMaterialId: 'mat-pet',
+      operatorPeso: '5',
+      operatorPunto: 'Punto GIRA Megamaxi 6 de Diciembre',
+      operatorObs: '',
+      operatorHistoryFilter: 'Todos',
+      adminTab: 'dashboard' // 'dashboard' | 'usuarios' | 'materiales' | 'recompensas' | 'canjes' | 'auditoria'
+    };
+
+    function loadDatabase() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) {
+          const initial = getInitialDatabase();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
+          return initial;
+        }
+        return JSON.parse(raw);
+      } catch (e) {
+        return getInitialDatabase();
+      }
+    }
+
+    function saveDatabase() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(DB));
+      } catch (e) {
+        showToast('Error al guardar en almacenamiento local', 'error');
+      }
+    }
+
+    function resetDemoDatabase() {
+      const fresh = getInitialDatabase();
+      DB = fresh;
+      saveDatabase();
+      UI.operatorSearchCedula = '1723456789';
+      UI.operatorFoundUser = DB.users.find(u => u.cedula === '1723456789') || null;
+      UI.operatorMaterialId = 'mat-pet';
+      UI.operatorPeso = '5';
+      showToast('Base de datos local restaurada con los valores demo iniciales.', 'success');
+      renderApp();
+    }
+
+    function addAuditLog(actor, accion, detalle) {
+      DB.auditLogs.unshift({
+        id: 'LOG-' + Date.now(),
+        fecha: formatNow(),
+        actor,
+        accion,
+        detalle
+      });
+      if (DB.auditLogs.length > 100) DB.auditLogs.pop();
+    }
+
+    function formatNow() {
+      const d = new Date();
+      const pad = n => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+    }
+
+    // Notificaciones Toast (Sin alert() ni confirm())
+    function showToast(message, type = 'success') {
+      const container = document.getElementById('toast-container');
+      const toast = document.createElement('div');
+      const styles = {
+        success: 'bg-[#2E6B24] text-white border-[#58A636]',
+        warning: 'bg-[#F7CD2B] text-[#2A2823] border-[#E0B516]',
+        error: 'bg-red-600 text-white border-red-800',
+        info: 'bg-[#2EB5C0] text-white border-teal-700'
+      };
+      const icons = {
+        success: '✅',
+        warning: '⚠️',
+        error: '❌',
+        info: 'ℹ️'
+      };
+      toast.className = `pointer-events-auto flex items-start gap-3 px-4 py-3 rounded-2xl shadow-xl border-2 text-sm font-semibold transition-all duration-300 transform translate-y-0 ${styles[type] || styles.success}`;
+      toast.innerHTML = `
+        <span class="text-base leading-none mt-0.5">${icons[type] || '✅'}</span>
+        <span class="flex-1 leading-snug">${message}</span>
+      `;
+      container.appendChild(toast);
+      setTimeout(() => {
+        toast.style.opacity = '0';
+        toast.style.transform = 'translateY(-8px)';
+        setTimeout(() => toast.remove(), 300);
+      }, 3600);
+    }
+
+    function openModal(htmlContent) {
+      const modal = document.getElementById('app-modal');
+      const content = document.getElementById('modal-content');
+      content.innerHTML = htmlContent;
+      modal.classList.remove('hidden');
+      modal.classList.add('flex');
+    }
+
+    function closeModal() {
+      const modal = document.getElementById('app-modal');
+      modal.classList.add('hidden');
+      modal.classList.remove('flex');
+    }
+
+    // Cerrar modal al hacer clic fuera
+    document.getElementById('app-modal').addEventListener('click', (e) => {
+      if (e.target.id === 'app-modal') closeModal();
+    });
+
+    /**
+     * ============================================================================
+     * AUTENTICACIÓN Y REGISTRO (CU01, CU02, CU03, CU13, CU21)
+     * ============================================================================
+     */
+    function quickLogin(role) {
+      let user = null;
+      if (role === 'usuario') user = DB.users.find(u => u.cedula === '1723456789');
+      if (role === 'operador') user = DB.users.find(u => u.role === 'operador');
+      if (role === 'admin') user = DB.users.find(u => u.role === 'admin');
+
+      if (!user) {
+        showToast('Usuario demo no encontrado. Restaura los datos demo.', 'error');
+        return;
+      }
+      if (!user.activo) {
+        showToast('Esta cuenta está desactivada por el administrador.', 'error');
+        return;
+      }
+
+      DB.currentUser = user.id;
+      if (user.role === 'operador') {
+        UI.operatorSearchCedula = '1723456789';
+        UI.operatorFoundUser = DB.users.find(u => u.cedula === '1723456789') || null;
+      }
+      addAuditLog(`${user.nombre} (${user.role})`, 'Inicio de sesión rápido', 'Acceso exitoso al sistema.');
+      saveDatabase();
+      showToast(`¡Bienvenido/a, ${user.nombre}!`, 'success');
+      renderApp();
+    }
+
+    function handleLoginSubmit(e) {
+      e.preventDefault();
+      const identifier = document.getElementById('login-id').value.trim();
+      const password = document.getElementById('login-pass').value.trim();
+
+      const user = DB.users.find(
+        u => (u.cedula === identifier || u.email.toLowerCase() === identifier.toLowerCase()) && u.password === password
+      );
+
+      if (!user) {
+        showToast('Credenciales incorrectas. Verifica cédula/correo y contraseña.', 'error');
+        return;
+      }
+      if (!user.activo) {
+        showToast('Tu cuenta se encuentra inactiva. Contacta al administrador.', 'error');
+        return;
+      }
+
+      DB.currentUser = user.id;
+      if (user.role === 'operador') {
+        UI.operatorSearchCedula = '1723456789';
+        UI.operatorFoundUser = DB.users.find(u => u.cedula === '1723456789') || null;
+      }
+      addAuditLog(`${user.nombre} (${user.role})`, 'CU02/CU13/CU21 - Inicio de sesión', 'Autenticación mediante formulario.');
+      saveDatabase();
+      showToast(`Sesión iniciada como ${user.nombre}`, 'success');
+      renderApp();
+    }
+
+    // CU01: Registrarse
+    function handleRegisterSubmit(e) {
+      e.preventDefault();
+      const cedula = document.getElementById('reg-cedula').value.trim();
+      const nombre = document.getElementById('reg-nombre').value.trim();
+      const email = document.getElementById('reg-email').value.trim();
+      const telefono = document.getElementById('reg-telefono').value.trim();
+      const ciudad = document.getElementById('reg-ciudad').value;
+      const password = document.getElementById('reg-pass').value.trim();
+
+      if (cedula.length < 8) {
+        showToast('Ingresa un número de cédula válido (mínimo 8 dígitos).', 'warning');
+        return;
+      }
+      if (DB.users.some(u => u.cedula === cedula)) {
+        showToast('Ya existe una cuenta registrada con esta cédula.', 'error');
+        return;
+      }
+
+      const newUser = {
+        id: 'u-' + Date.now(),
+        cedula,
+        nombre,
+        email,
+        telefono,
+        ciudad,
+        sector: 'Centro',
+        password,
+        role: 'usuario',
+        activo: true,
+        puntos: 20, // Bono de bienvenida
+        kgAcumulados: 0,
+        fechaRegistro: formatNow().split(' ')[0]
+      };
+
+      DB.users.push(newUser);
+      DB.currentUser = newUser.id;
+      addAuditLog(`${nombre} (Usuario)`, 'CU01 - Registro de ciudadano', `Nuevo ciudadano registrado con cédula ${cedula} (+20 Recipuntos bienvenida).`);
+      saveDatabase();
+      showToast('¡Cuenta creada con éxito! Recibiste 20 Recipuntos de bienvenida.', 'success');
+      renderApp();
+    }
+
+    // CU03: Cerrar sesión
+    function logout() {
+      const u = getLoggedUser();
+      if (u) {
+        addAuditLog(`${u.nombre} (${u.role})`, 'CU03 - Cierre de sesión', 'El usuario cerró su sesión.');
+      }
+      DB.currentUser = null;
+      saveDatabase();
+      showToast('Has cerrado sesión correctamente.', 'info');
+      renderApp();
+    }
+
+    function getLoggedUser() {
+      if (!DB.currentUser) return null;
+      return DB.users.find(u => u.id === DB.currentUser) || null;
+    }
+
+    /**
+     * ============================================================================
+     * COMPROBANTE DIGITAL IMPRIMIBLE / DESCARGABLE (CU12 & CU19)
+     * ============================================================================
+     */
+    function viewReceiptModal(deliveryId) {
+      const d = DB.deliveries.find(item => item.id === deliveryId);
+      if (!d) return;
+
+      const user = DB.users.find(u => u.id === d.userId);
+      const saldoActual = user ? user.puntos : d.totalPuntos;
+
+      const statusColor = d.estado === 'Aprobado'
+        ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+        : d.estado === 'Rechazado'
+          ? 'bg-red-100 text-red-800 border-red-300'
+          : 'bg-amber-100 text-amber-800 border-amber-300';
+
+      openModal(`
+        <div id="printable-receipt" class="space-y-5">
+          <!-- Cabecera estilo GIRA -->
+          <div class="bg-[#F7CD2B] -mx-6 -mt-6 px-6 py-5 rounded-t-3xl flex items-center justify-between border-b-2 border-[#E0B516]">
+            <div class="flex items-center gap-3">
+              ${GIRA_LOGO_SVG}
+              <div>
+                <h3 class="font-black text-xl tracking-tight text-[#2A2823]">app gira</h3>
+                <p class="text-xs font-semibold text-[#2A2823]/80">Comprobante Digital de Reciclaje</p>
+              </div>
+            </div>
+            <span class="px-3 py-1 rounded-full text-xs font-extrabold border ${statusColor}">
+              ${d.estado.toUpperCase()}
+            </span>
+          </div>
+
+          <div class="flex flex-wrap justify-between items-center gap-2 bg-[#FAF8F0] p-3.5 rounded-2xl border border-[#E5E0CC]">
+            <div>
+              <p class="text-[11px] uppercase tracking-wider text-stone-500 font-bold">N° Comprobante</p>
+              <p class="font-mono font-extrabold text-base text-[#2A2823]">${d.codigoComprobante}</p>
+            </div>
+            <div class="text-right">
+              <p class="text-[11px] uppercase tracking-wider text-stone-500 font-bold">Fecha y Hora</p>
+              <p class="font-semibold text-sm text-[#2A2823]">${d.fecha}</p>
+            </div>
+          </div>
+
+          <!-- Datos Ciudadano -->
+          <div class="space-y-2 text-sm">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#2E6B24]">Datos del Ciudadano</h4>
+            <div class="grid grid-cols-2 gap-2 bg-stone-50 p-3 rounded-2xl border border-stone-200">
+              <div>
+                <span class="text-xs text-stone-500 block">Nombre Completo</span>
+                <span class="font-bold text-[#2A2823]">${d.userNombre}</span>
+              </div>
+              <div>
+                <span class="text-xs text-stone-500 block">Cédula de Identidad</span>
+                <span class="font-mono font-bold text-[#2A2823]">${d.userCedula}</span>
+              </div>
+              <div class="col-span-2">
+                <span class="text-xs text-stone-500 block">Punto GIRA de Atención</span>
+                <span class="font-semibold text-[#2A2823]">${d.puntoNombre}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Detalle del Material -->
+          <div class="space-y-2 text-sm">
+            <h4 class="text-xs font-extrabold uppercase tracking-wider text-[#2E6B24]">Detalle de Entrega</h4>
+            <div class="border border-stone-200 rounded-2xl overflow-hidden">
+              <div class="flex justify-between items-center p-3 bg-white border-b border-stone-100">
+                <span class="text-stone-600">Material reciclado:</span>
+                <span class="font-bold text-[#2A2823]">${d.materialNombre}</span>
+              </div>
+              <div class="flex justify-between items-center p-3 bg-white border-b border-stone-100">
+                <span class="text-stone-600">Peso verificado:</span>
+                <span class="font-bold text-[#2A2823]">${Number(d.pesoKg).toFixed(2)} kg</span>
+              </div>
+              <div class="flex justify-between items-center p-3 bg-white border-b border-stone-100">
+                <span class="text-stone-600">Equivalencia aplicada:</span>
+                <span class="font-bold text-[#2EB5C0]">${d.puntosPorKg} Recipuntos / kg</span>
+              </div>
+              <div class="flex justify-between items-center p-3.5 bg-[#58A636]/10">
+                <span class="font-extrabold text-[#2E6B24]">Total Recipuntos ${d.estado === 'Aprobado' ? 'Acreditados' : 'Estimados'}:</span>
+                <span class="font-black text-xl text-[#2E6B24]">+${d.totalPuntos} pts</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Condiciones verificadas -->
+          <div class="text-xs bg-[#FAF8F0] p-3 rounded-2xl border border-[#E5E0CC] space-y-1">
+            <p class="font-bold text-stone-700">Verificación de calidad:</p>
+            <p class="text-stone-600">${(d.condiciones || []).join(' • ') || 'Estándar GIRA'}</p>
+            ${d.observacion ? `<p class="text-stone-500 italic pt-1">Nota: ${d.observacion}</p>` : ''}
+            <p class="text-stone-500 pt-1">Operador responsable: <strong class="text-stone-700">${d.operadorNombre}</strong></p>
+            <p class="text-stone-500">Saldo actual del ciudadano: <strong class="text-[#2E6B24]">${saldoActual} Recipuntos</strong></p>
+          </div>
+
+          <!-- Botones -->
+          <div class="no-print flex flex-wrap gap-2 pt-2">
+            <button onclick="downloadReceiptTxt('${d.id}')" class="flex-1 bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-bold py-3 px-4 rounded-2xl transition flex items-center justify-center gap-2">
+              ⬇️ Descargar TXT
+            </button>
+            <button onclick="closeModal()" class="w-full sm:w-auto bg-stone-200 hover:bg-stone-300 text-stone-800 font-bold py-3 px-4 rounded-2xl transition">
+              Cerrar
+            </button>
+          </div>
+        </div>
+      `);
+    }
+
+    function downloadReceiptTxt(deliveryId) {
+      const d = DB.deliveries.find(item => item.id === deliveryId);
+      if (!d) return;
+      const text = [
+        '==============================================',
+        '       APP GIRA - COMPROBANTE DE RECICLAJE    ',
+        '        "Transforma y gana reciclando"        ',
+        '==============================================',
+        `Comprobante N°: ${d.codigoComprobante}`,
+        `Estado:         ${d.estado}`,
+        `Fecha:          ${d.fecha}`,
+        `Punto GIRA:     ${d.puntoNombre}`,
+        '----------------------------------------------',
+        `Ciudadano:      ${d.userNombre}`,
+        `Cédula:         ${d.userCedula}`,
+        `Material:       ${d.materialNombre}`,
+        `Peso Real:      ${Number(d.pesoKg).toFixed(2)} kg`,
+        `Tarifa:         ${d.puntosPorKg} Recipuntos/kg`,
+        `TOTAL PUNTOS:   +${d.totalPuntos} Recipuntos`,
+        '----------------------------------------------',
+        `Condiciones:    ${(d.condiciones || []).join(', ')}`,
+        `Operador:       ${d.operadorNombre}`,
+        `Observación:    ${d.observacion || 'Ninguna'}`,
+        '=============================================='
+      ].join('\n');
+
+      saveFile(text, `Comprobante_${d.codigoComprobante}.txt`, 'Comprobante descargado correctamente.');
+    }
+
+    /**
+     * ============================================================================
+     * RENDERIZADO PRINCIPAL POR ROL
+     * ============================================================================
+     */
+    function renderApp() {
+      const root = document.getElementById('app-root');
+      const user = getLoggedUser();
+
+      if (!user) {
+        root.innerHTML = renderAuthScreen();
+        return;
+      }
+
+      if (user.role === 'usuario') {
+        root.innerHTML = renderCitizenPortal(user);
+      } else if (user.role === 'operador') {
+        root.innerHTML = renderOperatorPortal(user);
+      } else if (user.role === 'admin') {
+        root.innerHTML = renderAdminPortal(user);
+      }
+    }
+
+    /**
+     * ============================================================================
+     * VISTA 1: PANTALLA DE BIENVENIDA Y LOGIN / REGISTRO (Inspirada en las imágenes)
+     * ============================================================================
+     */
+    function renderAuthScreen() {
+      return `
+        <div class="min-h-screen flex flex-col bg-[#FAF8F0]">
+          <!-- Banner Superior Amarillo GIRA -->
+          <header class="bg-[#F7CD2B] gira-wave-top px-5 pt-6 pb-10 shadow-md">
+            <div class="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-4">
+              <div class="flex items-center gap-3">
+                ${GIRA_LOGO_SVG}
+                <div>
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-black text-2xl tracking-tight text-[#2A2823]">app gira</span>
+                    <span class="text-[11px] font-extrabold bg-[#58A636] text-white px-2 py-0.5 rounded-full">v1.0 Local</span>
+                  </div>
+                  <p class="text-xs font-semibold text-[#2A2823]/80">Transforma y gana reciclando</p>
+                </div>
+              </div>
+              <button onclick="resetDemoDatabase()" class="text-xs font-bold bg-white/80 hover:bg-white text-[#2A2823] px-3.5 py-2 rounded-full shadow-xs transition">
+                🔄 Restaurar datos demo
+              </button>
+            </div>
+          </header>
+
+          <!-- Contenido Principal -->
+          <main class="flex-1 max-w-5xl w-full mx-auto px-4 -mt-5 pb-10 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            
+            <!-- Columna Izquierda: Identidad Visual GIRA + Accesos Demo Rápidos -->
+            <section class="lg:col-span-6 space-y-5">
+              <!-- Tarjeta Hero Verde y Amarillo como la imagen promocional -->
+              <div class="bg-[#58A636] text-white rounded-3xl p-6 shadow-lg relative overflow-hidden">
+                <div class="relative z-10 space-y-3">
+                  <span class="inline-block bg-[#F7CD2B] text-[#2A2823] text-xs font-black px-3 py-1 rounded-full uppercase tracking-wide">
+                    ¡Bienvenidos a Punto GIRA!
+                  </span>
+                  <h1 class="text-2xl sm:text-3xl font-black leading-tight">
+                    ¿CÓMO ENCONTRAR TU <span class="text-[#F7CD2B]">PUNTO GIRA</span> MÁS CERCANO Y GANAR <span class="underline decoration-[#F7CD2B]">RECIPUNTOS</span>?
+                  </h1>
+                  <p class="text-sm text-white/90 leading-relaxed">
+                    Entrega tus botellas PET, cartón, aluminio o vidrio en nuestros puntos autorizados, acumula <strong>Recipuntos</strong>, desbloquea medallas ecológicas y canjea recompensas.
+                  </p>
+                  <div class="grid grid-cols-3 gap-2 pt-2 text-center">
+                    <div class="bg-white/15 backdrop-blur-xs rounded-2xl p-2.5">
+                      <span class="text-lg block">♻️</span>
+                      <span class="text-[11px] font-bold block">Crear Valor</span>
+                    </div>
+                    <div class="bg-white/15 backdrop-blur-xs rounded-2xl p-2.5">
+                      <span class="text-lg block">🌱</span>
+                      <span class="text-[11px] font-bold block">Generar Cultura</span>
+                    </div>
+                    <div class="bg-white/15 backdrop-blur-xs rounded-2xl p-2.5">
+                      <span class="text-lg block">🏅</span>
+                      <span class="text-[11px] font-bold block">Gana Medallas</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Accesos Directos por Rol para Pruebas Inmediatas -->
+              <div class="bg-white rounded-3xl p-5 shadow-md border border-[#E5E0CC] space-y-3">
+                <div class="flex items-center justify-between">
+                  <h2 class="font-extrabold text-sm uppercase tracking-wider text-[#2E6B24]">
+                    ⚡ Acceso Rápido Demo (1 Clic)
+                  </h2>
+                  <span class="text-[11px] text-stone-500 font-medium">Sin contraseña</span>
+                </div>
+                <p class="text-xs text-stone-600">
+                  Selecciona un rol para probar el flujo completo de ciudadano, recepción en Punto GIRA o administración:
+                </p>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-1">
+                  <button onclick="quickLogin('usuario')" class="text-left p-3.5 rounded-2xl bg-[#FAF8F0] hover:bg-[#F7CD2B]/30 border-2 border-[#F7CD2B] transition group">
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="text-xl">🧑</span>
+                      <span class="text-[10px] font-extrabold bg-[#F7CD2B] text-[#2A2823] px-2 py-0.5 rounded-full">CU01-12</span>
+                    </div>
+                    <p class="font-extrabold text-sm text-[#2A2823]">Ciudadano</p>
+                    <p class="text-[11px] text-stone-600 font-medium">Carlos Rodríguez</p>
+                    <p class="text-[10px] font-mono text-stone-500">CI: 1723456789</p>
+                  </button>
+
+                  <button onclick="quickLogin('operador')" class="text-left p-3.5 rounded-2xl bg-[#FAF8F0] hover:bg-[#58A636]/20 border-2 border-[#58A636] transition group">
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="text-xl">👷</span>
+                      <span class="text-[10px] font-extrabold bg-[#58A636] text-white px-2 py-0.5 rounded-full">CU13-20</span>
+                    </div>
+                    <p class="font-extrabold text-sm text-[#2A2823]">Operador GIRA</p>
+                    <p class="text-[11px] text-stone-600 font-medium">Punto de Recepción</p>
+                    <p class="text-[10px] font-mono text-stone-500">CI: 1711111111</p>
+                  </button>
+
+                  <button onclick="quickLogin('admin')" class="text-left p-3.5 rounded-2xl bg-[#FAF8F0] hover:bg-[#2EB5C0]/20 border-2 border-[#2EB5C0] transition group">
+                    <div class="flex items-center justify-between mb-1">
+                      <span class="text-xl">🛡️</span>
+                      <span class="text-[10px] font-extrabold bg-[#2EB5C0] text-white px-2 py-0.5 rounded-full">CU21-34</span>
+                    </div>
+                    <p class="font-extrabold text-sm text-[#2A2823]">Administrador</p>
+                    <p class="text-[11px] text-stone-600 font-medium">Gestión Total</p>
+                    <p class="text-[10px] font-mono text-stone-500">CI: 1700000000</p>
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- Columna Derecha: Formulario Login / Registro Ciudadano -->
+            <section class="lg:col-span-6 bg-white rounded-3xl p-6 sm:p-7 shadow-lg border border-[#E5E0CC]">
+              <div class="flex bg-[#FAF8F0] p-1.5 rounded-2xl mb-6 border border-[#E5E0CC]">
+                <button onclick="UI.authMode='login'; renderApp();" class="flex-1 py-2.5 rounded-xl text-sm font-extrabold transition ${UI.authMode === 'login' ? 'bg-[#F7CD2B] text-[#2A2823] shadow-xs' : 'text-stone-600 hover:text-[#2A2823]'}">
+                  Iniciar Sesión
+                </button>
+                <button onclick="UI.authMode='register'; renderApp();" class="flex-1 py-2.5 rounded-xl text-sm font-extrabold transition ${UI.authMode === 'register' ? 'bg-[#58A636] text-white shadow-xs' : 'text-stone-600 hover:text-[#2A2823]'}">
+                  Registrarse (CU01)
+                </button>
+              </div>
+
+              ${UI.authMode === 'login' ? `
+                <form onsubmit="handleLoginSubmit(event)" class="space-y-4">
+                  <div>
+                    <h2 class="text-xl font-black text-[#2A2823]">Ingresa a tu cuenta GIRA</h2>
+                    <p class="text-xs text-stone-500 mt-0.5">Usa tu cédula o correo electrónico registrado (clave demo: <code class="bg-stone-100 px-1.5 py-0.5 rounded font-bold">123</code>)</p>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-stone-600 mb-1.5">Cédula o Correo Electrónico</label>
+                    <input id="login-id" type="text" required value="1723456789" placeholder="Ej: 1723456789" class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm font-semibold" />
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold uppercase tracking-wider text-stone-600 mb-1.5">Contraseña</label>
+                    <input id="login-pass" type="password" required value="123" placeholder="••••••" class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm font-semibold" />
+                  </div>
+
+                  <button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-sm shadow-md transition">
+                    Ingresar al Sistema →
+                  </button>
+                </form>
+              ` : `
+                <form onsubmit="handleRegisterSubmit(event)" class="space-y-3.5">
+                  <div>
+                    <h2 class="text-xl font-black text-[#2A2823]">Crea tu cuenta ciudadana</h2>
+                    <p class="text-xs text-[#2E6B24] font-semibold mt-0.5">🎁 ¡Recibe 20 Recipuntos de bienvenida al registrarte!</p>
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-xs font-bold text-stone-600 mb-1">Cédula de Identidad *</label>
+                      <input id="reg-cedula" type="text" required maxlength="10" placeholder="Ej: 1750123456" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-stone-600 mb-1">Teléfono *</label>
+                      <input id="reg-telefono" type="tel" required placeholder="0991234567" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm" />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-stone-600 mb-1">Nombres y Apellidos *</label>
+                    <input id="reg-nombre" type="text" required placeholder="Ej: Ana Lucía Torres" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm" />
+                  </div>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label class="block text-xs font-bold text-stone-600 mb-1">Correo Electrónico *</label>
+                      <input id="reg-email" type="email" required placeholder="correo@ejemplo.ec" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm" />
+                    </div>
+                    <div>
+                      <label class="block text-xs font-bold text-stone-600 mb-1">Ciudad *</label>
+                      <select id="reg-ciudad" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm font-semibold">
+                        <option value="Quito">Quito</option>
+                        <option value="Guayaquil">Guayaquil</option>
+                        <option value="Cuenca">Cuenca</option>
+                        <option value="Ambato">Ambato</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-xs font-bold text-stone-600 mb-1">Contraseña *</label>
+                    <input id="reg-pass" type="password" required placeholder="Crea una contraseña" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] focus:border-[#58A636] focus:outline-none text-sm" />
+                  </div>
+
+                  <button type="submit" class="w-full py-3.5 px-5 rounded-2xl bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-black text-sm shadow-md transition">
+                    Crear Cuenta y Ganar 20 Recipuntos ✨
+                  </button>
+                </form>
+              `}
+
+              <!-- Alcance v1 -->
+              <div class="mt-6 pt-4 border-t border-stone-200 flex flex-wrap items-center justify-between gap-2 text-[11px] text-stone-500">
+                <span>💾 Almacenamiento local (sin nube)</span>
+                <span>📍 Mapa de Puntos GIRA integrado</span>
+              </div>
+            </section>
+          </main>
+        </div>
+      `;
+    }
+
+    /**
+     * ============================================================================
+     * VISTA 2: PORTAL DEL CIUDADANO / USUARIO (CU04 a CU12)
+     * ============================================================================
+     */
+    function renderCitizenPortal(user) {
+      const unlockedMedals = DB.medals.filter(m => user.kgAcumulados >= m.minKg);
+      const userDeliveries = DB.deliveries.filter(d => d.userId === user.id);
+      const userRedemptions = DB.redemptions.filter(r => r.userId === user.id);
+
+      const navItems = [
+        { id: 'inicio', label: 'Inicio', icon: '🏠' },
+        { id: 'puntos', label: 'Punto GIRA', icon: '📍' },
+        { id: 'solicitar', label: 'Reciclar', icon: '♻️' },
+        { id: 'recompensas', label: 'Canjear', icon: '🎁' },
+        { id: 'medallas', label: 'Medallas', icon: '🏅' },
+        { id: 'historial', label: 'Historial', icon: '🧾' },
+        { id: 'perfil', label: 'Perfil', icon: '👤' },
+      ];
+
+      return `
+        <div class="min-h-screen flex flex-col bg-[#FAF8F0]">
+          <!-- Cabecera Amarilla estilo App GIRA -->
+          <header class="bg-[#F7CD2B] gira-wave-top px-4 sm:px-6 pt-4 pb-6 shadow-md">
+            <div class="max-w-6xl mx-auto">
+              <div class="flex items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  ${GIRA_LOGO_SVG}
+                  <div>
+                    <p class="text-xs font-bold text-[#2A2823]/75">Hola, ${user.nombre.split(' ')[0]} 👋</p>
+                    <h1 class="font-black text-lg sm:text-xl text-[#2A2823] leading-tight">app gira • Ciudadano</h1>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2 sm:gap-3">
+                  <!-- Saldo Recipuntos -->
+                  <div class="bg-white px-3.5 py-1.5 rounded-full shadow-xs border border-[#E0B516] flex items-center gap-2">
+                    ${RECIPUNTO_COIN_SVG}
+                    <div>
+                      <span class="block text-[10px] font-bold uppercase text-stone-500 leading-none">Recipuntos</span>
+                      <span class="font-black text-sm sm:text-base text-[#2E6B24] leading-tight">${user.puntos}</span>
+                    </div>
+                  </div>
+                  <button onclick="logout()" title="Cerrar sesión (CU03)" class="bg-[#2A2823] hover:bg-black text-white text-xs font-bold px-3.5 py-2.5 rounded-full transition">
+                    Salir
+                  </button>
+                </div>
+              </div>
+
+              <!-- Navegación Responsiva por Pestañas -->
+              <nav class="mt-4 flex gap-1.5 overflow-x-auto custom-scroll pb-1">
+                ${navItems.map(item => `
+                  <button onclick="UI.citizenTab='${item.id}'; renderApp();" class="shrink-0 px-3.5 py-2 rounded-2xl text-xs sm:text-sm font-extrabold transition flex items-center gap-1.5 ${UI.citizenTab === item.id ? 'bg-[#2A2823] text-[#F7CD2B] shadow-xs' : 'bg-white/60 hover:bg-white text-[#2A2823]'}">
+                    <span>${item.icon}</span>
+                    <span>${item.label}</span>
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+          </header>
+
+          <!-- Contenido Dinámico según Pestaña -->
+          <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6">
+            ${UI.citizenTab === 'inicio' ? renderCitizenHome(user, unlockedMedals, userDeliveries) : ''}
+            ${UI.citizenTab === 'puntos' ? renderCitizenPuntosGira() : ''}
+            ${UI.citizenTab === 'solicitar' ? renderCitizenSolicitar(user) : ''}
+            ${UI.citizenTab === 'recompensas' ? renderCitizenRecompensas(user, userRedemptions) : ''}
+            ${UI.citizenTab === 'medallas' ? renderCitizenMedals(user, unlockedMedals) : ''}
+            ${UI.citizenTab === 'historial' ? renderCitizenHistory(userDeliveries, userRedemptions) : ''}
+            ${UI.citizenTab === 'perfil' ? renderCitizenProfile(user) : ''}
+          </main>
+        </div>
+      `;
+    }
+
+    function renderCitizenHome(user, unlockedMedals, userDeliveries) {
+      const nextMedal = DB.medals.find(m => user.kgAcumulados < m.minKg);
+      const progressPct = nextMedal ? Math.min(100, Math.round((user.kgAcumulados / nextMedal.minKg) * 100)) : 100;
+
+      return `
+        <div class="space-y-6">
+          <!-- Tarjetas Resumen (CU07) -->
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div class="bg-white rounded-3xl p-5 shadow-sm border border-[#E5E0CC] flex items-center justify-between">
+              <div>
+                <p class="text-xs font-bold uppercase text-stone-500">Saldo Disponible</p>
+                <p class="text-3xl font-black text-[#2E6B24] mt-1">${user.puntos} <span class="text-sm font-bold text-stone-600">pts</span></p>
+                <p class="text-xs text-[#2EB5C0] font-semibold mt-1">Moneda: Recipuntos</p>
+              </div>
+              <div class="w-14 h-14 rounded-2xl bg-[#F7CD2B]/30 flex items-center justify-center text-3xl">🪙</div>
+            </div>
+
+            <div class="bg-white rounded-3xl p-5 shadow-sm border border-[#E5E0CC] flex items-center justify-between">
+              <div>
+                <p class="text-xs font-bold uppercase text-stone-500">Material Recuperado</p>
+                <p class="text-3xl font-black text-[#2A2823] mt-1">${Number(user.kgAcumulados).toFixed(1)} <span class="text-sm font-bold text-stone-600">kg</span></p>
+                <p class="text-xs text-stone-500 mt-1">${userDeliveries.filter(d => d.estado === 'Aprobado').length} entregas aprobadas</p>
+              </div>
+              <div class="w-14 h-14 rounded-2xl bg-[#58A636]/20 flex items-center justify-center text-3xl">♻️</div>
+            </div>
+
+            <div onclick="UI.citizenTab='medallas'; renderApp();" class="cursor-pointer bg-[#F7CD2B] rounded-3xl p-5 shadow-sm border border-[#E0B516] flex items-center justify-between hover:brightness-95 transition">
+              <div>
+                <p class="text-xs font-extrabold uppercase text-[#2A2823]/75">Mis Medallas GIRA</p>
+                <p class="text-3xl font-black text-[#2A2823] mt-1">${unlockedMedals.length} / ${DB.medals.length}</p>
+                <p class="text-xs font-bold text-[#2E6B24] mt-1">Ver colección →</p>
+              </div>
+              <div class="w-14 h-14 rounded-2xl bg-white/70 flex items-center justify-center text-3xl">🏅</div>
+            </div>
+          </div>
+
+          <!-- Banner promocional "¿Ya sabes en qué puedes usar tus Recipuntos?" -->
+          <div class="bg-white rounded-3xl p-6 shadow-sm border border-[#E5E0CC] grid grid-cols-1 md:grid-cols-12 gap-6 items-center">
+            <div class="md:col-span-7 space-y-3">
+              <span class="inline-block bg-[#2EB5C0]/15 text-[#2EB5C0] font-extrabold text-xs px-3 py-1 rounded-full">
+                Programa de Beneficios GIRA
+              </span>
+              <h2 class="text-2xl font-black text-[#2A2823] leading-tight">
+                ¿YA SABES EN QUÉ PUEDES <span class="text-[#58A636]">USAR TUS</span> <span class="bg-[#2E6B24] text-[#F7CD2B] px-2 py-0.5 rounded-lg">RECIPUNTOS?</span>
+              </h2>
+              <p class="text-sm text-stone-600">
+                Canjea tus puntos acumulados por bonos de supermercado, bolsas ecológicas, termos reutilizables y kits de huerta urbana.
+              </p>
+              <div class="flex flex-wrap gap-2.5 pt-1">
+                <button onclick="UI.citizenTab='recompensas'; renderApp();" class="bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-xs sm:text-sm px-5 py-3 rounded-2xl transition shadow-xs">
+                  🎁 Explorar Recompensas
+                </button>
+                <button onclick="UI.citizenTab='solicitar'; renderApp();" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-extrabold text-xs sm:text-sm px-5 py-3 rounded-2xl transition">
+                  ➕ Registrar Entrega
+                </button>
+                <button onclick="UI.citizenTab='puntos'; renderApp();" class="bg-[#FAF8F0] hover:bg-stone-200 text-[#2A2823] border border-[#D8D2BE] font-bold text-xs sm:text-sm px-4 py-3 rounded-2xl transition">
+                  📍 Punto GIRA cercano
+                </button>
+              </div>
+            </div>
+
+            <!-- Progreso siguiente medalla -->
+            <div class="md:col-span-5 bg-[#FAF8F0] rounded-2xl p-5 border border-[#E5E0CC] space-y-3">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-extrabold uppercase text-[#2E6B24]">Siguiente Medalla</span>
+                <span class="text-xs font-bold text-stone-500">${progressPct}%</span>
+              </div>
+              ${nextMedal ? `
+                <div class="flex items-center gap-3">
+                  <span class="text-3xl bg-white p-2.5 rounded-2xl shadow-xs">${nextMedal.icon}</span>
+                  <div>
+                    <p class="font-extrabold text-sm text-[#2A2823]">${nextMedal.nombre}</p>
+                    <p class="text-xs text-stone-500">Meta: ${nextMedal.minKg} kg reciclados (te faltan ${(nextMedal.minKg - user.kgAcumulados).toFixed(1)} kg)</p>
+                  </div>
+                </div>
+                <div class="w-full h-3 bg-stone-200 rounded-full overflow-hidden">
+                  <div class="h-full bg-[#58A636] rounded-full transition-all" style="width: ${progressPct}%"></div>
+                </div>
+              ` : `
+                <p class="font-bold text-sm text-[#2E6B24]">🎉 ¡Has desbloqueado todas las medallas ecológicas GIRA!</p>
+              `}
+            </div>
+          </div>
+
+          <!-- Catálogo Rápido de Materiales y Equivalencias (CU05) -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-black text-lg text-[#2A2823]">♻️ Materiales Reciclables y Equivalencias (CU05)</h3>
+              <span class="text-xs text-stone-500 font-semibold">Tarifas vigentes por kilogramo</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              ${DB.materials.filter(m => m.activo).map(mat => `
+                <div class="bg-white rounded-2xl p-4 border border-[#E5E0CC] shadow-2xs flex items-start gap-3.5">
+                  <div class="w-12 h-12 rounded-2xl flex items-center justify-center text-2xl shrink-0" style="background-color: ${mat.color}20;">
+                    ${mat.icon}
+                  </div>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-2">
+                      <h4 class="font-extrabold text-sm text-[#2A2823] truncate">${mat.nombre}</h4>
+                      <span class="shrink-0 bg-[#58A636] text-white text-xs font-black px-2.5 py-0.5 rounded-full">
+                        ${mat.puntosPorKg} pts/kg
+                      </span>
+                    </div>
+                    <p class="text-[11px] font-semibold text-[#2EB5C0] mt-0.5">${mat.categoria}</p>
+                    <p class="text-xs text-stone-500 mt-1 line-clamp-2">${mat.instrucciones}</p>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // Replica de la pantalla "Punto GIRA más cercano" (Mapa interactivo sin GPS real)
+    function renderCitizenPuntosGira() {
+      const puntosFiltrados = DB.puntosGira.filter(p => p.ciudad === UI.selectedCityMap);
+      const selectedPunto = puntosFiltrados.find(p => p.id === UI.selectedPuntoId) || puntosFiltrados[0];
+
+      return `
+        <div class="space-y-5">
+          <div class="bg-[#F7CD2B] rounded-3xl p-5 sm:p-6 shadow-sm flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-xl sm:text-2xl font-black text-[#2A2823]">Punto GIRA más cercano</h2>
+              <p class="text-xs sm:text-sm font-medium text-[#2A2823]/80">Encuentra un punto de reciclaje cerca de ti (Mapa local interactivo sin GPS)</p>
+            </div>
+            <div class="flex bg-white p-1 rounded-2xl shadow-xs">
+              ${['Quito', 'Guayaquil'].map(city => `
+                <button onclick="UI.selectedCityMap='${city}'; UI.selectedPuntoId=DB.puntosGira.find(p=>p.ciudad==='${city}').id; renderApp();" class="px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold transition ${UI.selectedCityMap === city ? 'bg-[#58A636] text-white' : 'text-stone-600 hover:text-black'}">
+                  📍 ${city}
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-5">
+            <!-- Mapa Ilustrado Interactivo con Pines Amarillos GIRA -->
+            <div class="lg:col-span-7 bg-[#EAE6D7] rounded-3xl border-2 border-[#D8D2BE] relative overflow-hidden min-h-[340px] sm:min-h-[400px] shadow-inner">
+              <!-- Fondo estilizado de calles y río/parques -->
+              <svg class="absolute inset-0 w-full h-full" viewBox="0 0 400 320" preserveAspectRatio="none">
+                <rect width="400" height="320" fill="#F2EFE4"/>
+                <!-- Parques verdes -->
+                <rect x="190" y="15" width="65" height="35" rx="10" fill="#CBE5B8"/>
+                <rect x="45" y="155" width="55" height="45" rx="12" fill="#CBE5B8"/>
+                <!-- Río / Cuerpo de agua -->
+                <path d="M310 0 C300 90, 330 180, 295 320 L345 320 C370 180, 345 90, 355 0 Z" fill="#BCE3EC"/>
+                <!-- Avenidas principales -->
+                <path d="M0 90 L400 110 M0 210 L400 195 M130 0 L150 320 M230 0 L215 320" stroke="#FFFFFF" stroke-width="8"/>
+                <path d="M60 0 L95 320 M0 150 L400 145" stroke="#F9E79F" stroke-width="5"/>
+              </svg>
+
+              <div class="absolute top-3 left-3 bg-white/90 backdrop-blur-xs px-3 py-1.5 rounded-full text-xs font-extrabold text-[#2A2823] shadow-xs">
+                🗺️ Sector: ${UI.selectedCityMap} (${puntosFiltrados.length} Puntos GIRA)
+              </div>
+
+              <!-- Pines Amarillos Interactivos -->
+              ${puntosFiltrados.map(punto => {
+                const isSelected = selectedPunto && selectedPunto.id === punto.id;
+                return `
+                  <button onclick="UI.selectedPuntoId='${punto.id}'; renderApp();" style="left: ${punto.x}%; top: ${punto.y}%;" class="absolute -translate-x-1/2 -translate-y-full transition-transform duration-200 ${isSelected ? 'scale-125 z-20' : 'hover:scale-110 z-10'}" title="${punto.nombre}">
+                    <div class="flex flex-col items-center">
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shadow-md mb-1 whitespace-nowrap ${isSelected ? 'bg-[#2A2823] text-[#F7CD2B]' : 'bg-white text-[#2A2823]'}">
+                        ${punto.nombre.replace('Punto GIRA ', '')}
+                      </span>
+                      <div class="w-9 h-9 rounded-full bg-[#F7CD2B] border-2 ${isSelected ? 'border-[#2E6B24] ring-4 ring-[#58A636]/40' : 'border-white'} shadow-lg flex items-center justify-center text-base">
+                        ♻️
+                      </div>
+                    </div>
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Lista y Detalle del Punto Seleccionado -->
+            <div class="lg:col-span-5 space-y-3">
+              ${selectedPunto ? `
+                <div class="bg-white rounded-3xl p-5 border-2 border-[#F7CD2B] shadow-md space-y-3">
+                  <div class="flex items-start justify-between gap-2">
+                    <div>
+                      <span class="text-[11px] font-extrabold uppercase text-[#58A636]">Punto Seleccionado</span>
+                      <h3 class="font-black text-lg text-[#2A2823]">${selectedPunto.nombre}</h3>
+                    </div>
+                    <span class="bg-[#58A636]/15 text-[#2E6B24] text-xs font-extrabold px-2.5 py-1 rounded-full">Abierto</span>
+                  </div>
+                  <p class="text-xs text-stone-600"><strong>📍 Dirección:</strong> ${selectedPunto.direccion}</p>
+                  <p class="text-xs text-stone-600"><strong>🕒 Horario:</strong> ${selectedPunto.horario}</p>
+                  <p class="text-xs text-stone-600"><strong>♻️ Materiales aceptados:</strong> ${selectedPunto.materiales}</p>
+                  <button onclick="UI.citizenTab='solicitar'; renderApp();" class="w-full py-3 rounded-2xl bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-xs transition">
+                    Agendar / Pre-registrar entrega aquí →
+                  </button>
+                </div>
+              ` : ''}
+
+              <div class="space-y-2 max-h-56 overflow-y-auto custom-scroll pr-1">
+                ${puntosFiltrados.map(p => `
+                  <button onclick="UI.selectedPuntoId='${p.id}'; renderApp();" class="w-full text-left p-3.5 rounded-2xl border transition flex items-center justify-between ${selectedPunto && selectedPunto.id === p.id ? 'bg-[#F7CD2B]/25 border-[#F7CD2B]' : 'bg-white border-[#E5E0CC] hover:bg-stone-50'}">
+                    <div>
+                      <p class="font-bold text-sm text-[#2A2823]">${p.nombre}</p>
+                      <p class="text-xs text-stone-500">${p.direccion}</p>
+                    </div>
+                    <span class="text-lg">📍</span>
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // CU06: Solicitar registro de reciclaje
+    function renderCitizenSolicitar(user) {
+      const activeMaterials = DB.materials.filter(m => m.activo);
+      return `
+        <div class="max-w-2xl mx-auto bg-white rounded-3xl p-6 sm:p-8 shadow-md border border-[#E5E0CC] space-y-5">
+          <div>
+            <span class="text-xs font-extrabold uppercase text-[#58A636]">Caso de Uso CU06</span>
+            <h2 class="text-2xl font-black text-[#2A2823]">Solicitar Registro de Reciclaje</h2>
+            <p class="text-xs sm:text-sm text-stone-600 mt-1">
+              Pre-registra los materiales que llevarás al Punto GIRA. Cuando llegues, el operador pesará el material y aprobará tus Recipuntos.
+            </p>
+          </div>
+
+          <form onsubmit="handleCitizenRequestSubmit(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-bold uppercase text-stone-600 mb-1.5">Punto GIRA de entrega</label>
+              <select id="req-punto" class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-semibold">
+                ${DB.puntosGira.map(p => `<option value="${p.nombre}">${p.ciudad} — ${p.nombre}</option>`).join('')}
+              </select>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label class="block text-xs font-bold uppercase text-stone-600 mb-1.5">Material a entregar</label>
+                <select id="req-material" onchange="updateCitizenEstimate()" class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-semibold">
+                  ${activeMaterials.map(m => `<option value="${m.id}" data-pts="${m.puntosPorKg}">${m.icon} ${m.nombre} (${m.puntosPorKg} pts/kg)</option>`).join('')}
+                </select>
+              </div>
+
+              <div>
+                <label class="block text-xs font-bold uppercase text-stone-600 mb-1.5">Peso estimado (kg)</label>
+                <input id="req-peso" type="number" step="0.1" min="0.5" max="500" value="5" oninput="updateCitizenEstimate()" required class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-bold" />
+              </div>
+            </div>
+
+            <div class="bg-[#58A636]/10 border border-[#58A636]/30 rounded-2xl p-4 flex items-center justify-between">
+              <span class="text-sm font-bold text-[#2E6B24]">Recipuntos estimados al aprobar:</span>
+              <span id="citizen-est-points" class="text-2xl font-black text-[#2E6B24]">50 Recipuntos</span>
+            </div>
+
+            <div>
+              <label class="block text-xs font-bold uppercase text-stone-600 mb-1.5">Observación opcional</label>
+              <input id="req-obs" type="text" placeholder="Ej: Botellas limpias y aplastadas en dos fundas" class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm" />
+            </div>
+
+            <button type="submit" class="w-full py-3.5 px-6 rounded-2xl bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-sm shadow-md transition">
+              ✅ Enviar Solicitud de Reciclaje
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function updateCitizenEstimate() {
+      const sel = document.getElementById('req-material');
+      const peso = parseFloat(document.getElementById('req-peso').value) || 0;
+      const ptsPerKg = parseFloat(sel.options[sel.selectedIndex].getAttribute('data-pts')) || 0;
+      const total = Math.round(peso * ptsPerKg);
+      const el = document.getElementById('citizen-est-points');
+      if (el) el.textContent = `${total} Recipuntos`;
+    }
+
+    function handleCitizenRequestSubmit(e) {
+      e.preventDefault();
+      const user = getLoggedUser();
+      const puntoNombre = document.getElementById('req-punto').value;
+      const matId = document.getElementById('req-material').value;
+      const peso = parseFloat(document.getElementById('req-peso').value);
+      const obs = document.getElementById('req-obs').value.trim();
+
+      const mat = DB.materials.find(m => m.id === matId);
+      if (!mat || peso <= 0) return;
+
+      const totalPuntos = Math.round(peso * mat.puntosPorKg);
+      const code = 'SOL-' + Math.floor(10000 + Math.random() * 90000);
+
+      const newReq = {
+        id: 'REC-' + Date.now(),
+        codigoComprobante: code,
+        userId: user.id,
+        userCedula: user.cedula,
+        userNombre: user.nombre,
+        materialId: mat.id,
+        materialNombre: mat.nombre,
+        pesoKg: peso,
+        puntosPorKg: mat.puntosPorKg,
+        totalPuntos,
+        estado: 'Pendiente',
+        condiciones: ['Pre-registro ciudadano'],
+        puntoNombre,
+        operadorNombre: 'Por verificar en Punto GIRA',
+        fecha: formatNow(),
+        observacion: obs || 'Solicitud registrada por el ciudadano.'
+      };
+
+      DB.deliveries.unshift(newReq);
+      addAuditLog(`${user.nombre} (Usuario)`, 'CU06 - Solicitud de reciclaje', `Código ${code}: ${peso} kg de ${mat.nombre}.`);
+      saveDatabase();
+      showToast(`Solicitud ${code} creada. Preséntala en el Punto GIRA para validar.`, 'success');
+      UI.citizenTab = 'historial';
+      renderApp();
+    }
+
+    // CU09, CU10, CU11: Recompensas y Canjes
+    function renderCitizenRecompensas(user, userRedemptions) {
+      const activeRewards = DB.rewards.filter(r => r.activo);
+
+      return `
+        <div class="space-y-6">
+          <div class="bg-[#2E6B24] text-white rounded-3xl p-6 flex flex-wrap items-center justify-between gap-4 shadow-md">
+            <div>
+              <h2 class="text-xl sm:text-2xl font-black">Catálogo de Recompensas GIRA (CU09)</h2>
+              <p class="text-xs sm:text-sm text-white/85">Usa tus Recipuntos acumulados para canjear beneficios reales.</p>
+            </div>
+            <div class="bg-[#F7CD2B] text-[#2A2823] px-4 py-2.5 rounded-2xl font-black text-base flex items-center gap-2">
+              ${RECIPUNTO_COIN_SVG}
+              <span>Tus Recipuntos: ${user.puntos}</span>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            ${activeRewards.map(rew => {
+              const canAfford = user.puntos >= rew.costoPuntos;
+              const inStock = rew.stock > 0;
+              return `
+                <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm flex flex-col justify-between gap-4">
+                  <div class="space-y-2">
+                    <div class="flex items-center justify-between gap-2">
+                      <span class="text-[11px] font-extrabold bg-[#2EB5C0]/15 text-[#2EB5C0] px-2.5 py-0.5 rounded-full">${rew.categoria}</span>
+                      <span class="text-[11px] font-bold ${inStock ? 'text-stone-500' : 'text-red-600'}">
+                        ${inStock ? `Stock: ${rew.stock} disp.` : 'Agotado'}
+                      </span>
+                    </div>
+                    <h3 class="font-black text-base text-[#2A2823]">${rew.titulo}</h3>
+                    <p class="text-xs text-stone-600 leading-relaxed">${rew.descripcion}</p>
+                  </div>
+
+                  <div class="pt-3 border-t border-stone-100 flex items-center justify-between gap-3">
+                    <div>
+                      <span class="text-[10px] uppercase font-bold text-stone-400 block">Valor</span>
+                      <span class="font-black text-lg text-[#2E6B24]">${rew.costoPuntos} <span class="text-xs">pts</span></span>
+                    </div>
+                    <button
+                      onclick="redeemReward('${rew.id}')"
+                      ${(!canAfford || !inStock) ? 'disabled' : ''}
+                      class="px-4 py-2.5 rounded-2xl text-xs font-extrabold transition ${canAfford && inStock ? 'bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] shadow-xs' : 'bg-stone-200 text-stone-400 cursor-not-allowed'}"
+                    >
+                      ${!inStock ? 'Sin stock' : canAfford ? '🎁 Canjear (CU10)' : 'Puntos insuficientes'}
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Historial de Canjes (CU11) -->
+          <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm space-y-3">
+            <h3 class="font-black text-base text-[#2A2823]">🎟️ Mis Canjes Realizados (CU11)</h3>
+            ${userRedemptions.length === 0 ? `
+              <p class="text-xs text-stone-500 py-4 text-center">Aún no has canjeado recompensas. ¡Recicla para ganar Recipuntos!</p>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs">
+                  <thead>
+                    <tr class="border-b border-stone-200 text-stone-500 uppercase">
+                      <th class="py-2.5 px-3">Código Retiro</th>
+                      <th class="py-2.5 px-3">Recompensa</th>
+                      <th class="py-2.5 px-3">Puntos</th>
+                      <th class="py-2.5 px-3">Fecha</th>
+                      <th class="py-2.5 px-3">Estado</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-stone-100">
+                    ${userRedemptions.map(r => `
+                      <tr>
+                        <td class="py-2.5 px-3 font-mono font-bold text-[#2E6B24]">${r.codigoRetiro}</td>
+                        <td class="py-2.5 px-3 font-bold">${r.rewardTitulo}</td>
+                        <td class="py-2.5 px-3 font-semibold">-${r.puntosUsados} pts</td>
+                        <td class="py-2.5 px-3 text-stone-500">${r.fecha}</td>
+                        <td class="py-2.5 px-3">
+                          <span class="px-2.5 py-0.5 rounded-full font-bold ${r.estado === 'Entregado' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                            ${r.estado}
+                          </span>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    function redeemReward(rewardId) {
+      const user = getLoggedUser();
+      const rew = DB.rewards.find(r => r.id === rewardId);
+      if (!user || !rew) return;
+
+      if (rew.stock <= 0) {
+        showToast('Lo sentimos, esta recompensa no tiene stock disponible.', 'error');
+        return;
+      }
+      if (user.puntos < rew.costoPuntos) {
+        showToast('No tienes suficientes Recipuntos para este canje.', 'warning');
+        return;
+      }
+
+      user.puntos -= rew.costoPuntos;
+      rew.stock -= 1;
+
+      const codigoRetiro = 'CANJE-GIRA-' + Math.floor(1000 + Math.random() * 9000);
+      DB.redemptions.unshift({
+        id: 'CNJ-' + Date.now(),
+        codigoRetiro,
+        userId: user.id,
+        userCedula: user.cedula,
+        userNombre: user.nombre,
+        rewardId: rew.id,
+        rewardTitulo: rew.titulo,
+        puntosUsados: rew.costoPuntos,
+        estado: 'Pendiente entrega',
+        fecha: formatNow()
+      });
+
+      addAuditLog(`${user.nombre} (Usuario)`, 'CU10 - Canje de recompensa', `Canjeó "${rew.titulo}" por ${rew.costoPuntos} Recipuntos. Código: ${codigoRetiro}.`);
+      saveDatabase();
+      showToast(`¡Canje exitoso! Tu código de retiro es ${codigoRetiro}`, 'success');
+      renderApp();
+    }
+
+    // Replica fiel de la vista amarilla de Medallas de App GIRA ("Mis medallas: 11/13")
+    function renderCitizenMedals(user, unlockedMedals) {
+      return `
+        <div class="max-w-3xl mx-auto space-y-5">
+          <div class="text-center space-y-2">
+            <h2 class="text-2xl font-black text-[#2A2823]">Mis medallas</h2>
+            <p class="text-xs sm:text-sm text-stone-600">Espera nuevas medallas cada mes. Desbloquéalas sumando kilogramos reciclados.</p>
+            <div class="inline-block bg-[#58A636] text-white font-extrabold text-sm px-6 py-2 rounded-2xl shadow-xs">
+              Medallas: ${unlockedMedals.length} / ${DB.medals.length}
+            </div>
+          </div>
+
+          <!-- Contenedor Amarillo característico de la captura de App GIRA -->
+          <div class="bg-[#F7CD2B] rounded-3xl p-5 sm:p-7 shadow-lg border-2 border-[#E0B516]">
+            <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 sm:gap-5">
+              ${DB.medals.map(m => {
+                const unlocked = user.kgAcumulados >= m.minKg;
+                return `
+                  <div class="flex flex-col items-center text-center p-3 rounded-2xl transition ${unlocked ? 'bg-white/35' : 'opacity-55 grayscale'}">
+                    <div class="relative w-20 h-20 rounded-full bg-[#E5DEC9] border-4 ${unlocked ? 'border-[#58A636] shadow-md' : 'border-stone-400'} flex items-center justify-center text-3xl mb-2">
+                      <span>${m.icon}</span>
+                      <span class="absolute -bottom-1 -right-1 w-6 h-6 rounded-full ${unlocked ? 'bg-[#58A636] text-white' : 'bg-stone-500 text-white'} text-[11px] flex items-center justify-center shadow">
+                        ${unlocked ? '✓' : '🔒'}
+                      </span>
+                    </div>
+                    <p class="font-extrabold text-xs sm:text-sm text-[#2A2823] leading-tight">${m.nombre}</p>
+                    <p class="text-[10px] font-bold text-[#2A2823]/75 mt-0.5">${m.minKg} kg requeridos</p>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    // CU08 & CU12: Historial de reciclaje y descarga de comprobantes
+    function renderCitizenHistory(userDeliveries, userRedemptions) {
+      return `
+        <div class="space-y-5">
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-xl font-black text-[#2A2823]">🧾 Historial de Reciclaje y Comprobantes (CU08, CU12)</h2>
+                <p class="text-xs text-stone-500">Consulta el estado de tus entregas y descarga tus comprobantes digitales.</p>
+              </div>
+              <button onclick="UI.citizenTab='solicitar'; renderApp();" class="bg-[#58A636] text-white text-xs font-extrabold px-4 py-2.5 rounded-2xl">
+                + Nueva Solicitud
+              </button>
+            </div>
+
+            ${userDeliveries.length === 0 ? `
+              <p class="text-sm text-stone-500 text-center py-8">No tienes registros de reciclaje todavía.</p>
+            ` : `
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr class="border-b border-stone-200 text-stone-500 text-xs uppercase">
+                      <th class="py-3 px-3">Comprobante</th>
+                      <th class="py-3 px-3">Material</th>
+                      <th class="py-3 px-3">Peso</th>
+                      <th class="py-3 px-3">Recipuntos</th>
+                      <th class="py-3 px-3">Estado</th>
+                      <th class="py-3 px-3">Fecha</th>
+                      <th class="py-3 px-3 text-right">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-stone-100">
+                    ${userDeliveries.map(d => `
+                      <tr class="hover:bg-[#FAF8F0]">
+                        <td class="py-3 px-3 font-mono font-bold text-[#2A2823]">${d.codigoComprobante}</td>
+                        <td class="py-3 px-3 font-semibold">${d.materialNombre}</td>
+                        <td class="py-3 px-3">${Number(d.pesoKg).toFixed(2)} kg</td>
+                        <td class="py-3 px-3 font-black text-[#2E6B24]">+${d.totalPuntos} pts</td>
+                        <td class="py-3 px-3">
+                          <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${
+                            d.estado === 'Aprobado' ? 'bg-emerald-100 text-emerald-800' :
+                            d.estado === 'Rechazado' ? 'bg-red-100 text-red-800' :
+                            'bg-amber-100 text-amber-800'
+                          }">
+                            ${d.estado}
+                          </span>
+                        </td>
+                        <td class="py-3 px-3 text-xs text-stone-500">${d.fecha}</td>
+                        <td class="py-3 px-3 text-right">
+                          <button onclick="viewReceiptModal('${d.id}')" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-extrabold text-xs px-3 py-1.5 rounded-xl transition">
+                            📄 Comprobante
+                          </button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    }
+
+    // CU04: Actualizar perfil
+    function renderCitizenProfile(user) {
+      return `
+        <div class="max-w-xl mx-auto bg-white rounded-3xl p-6 sm:p-7 border border-[#E5E0CC] shadow-sm space-y-5">
+          <div class="flex items-center gap-3.5">
+            <div class="w-14 h-14 rounded-2xl bg-[#F7CD2B] flex items-center justify-center text-2xl font-black text-[#2A2823]">
+              ${user.nombre.charAt(0)}
+            </div>
+            <div>
+              <h2 class="text-xl font-black text-[#2A2823]">Mi Perfil Ciudadano (CU04)</h2>
+              <p class="text-xs text-stone-500">Cédula registrada: <strong class="font-mono">${user.cedula}</strong></p>
+            </div>
+          </div>
+
+          <form onsubmit="handleProfileUpdate(event)" class="space-y-4">
+            <div>
+              <label class="block text-xs font-bold text-stone-600 mb-1">Nombre Completo</label>
+              <input id="prof-nombre" type="text" required value="${user.nombre}" class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-semibold" />
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold text-stone-600 mb-1">Correo Electrónico</label>
+                <input id="prof-email" type="email" required value="${user.email}" class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm" />
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-600 mb-1">Teléfono</label>
+                <input id="prof-tel" type="text" required value="${user.telefono || ''}" class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-xs font-bold text-stone-600 mb-1">Ciudad</label>
+                <select id="prof-ciudad" class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-semibold">
+                  ${['Quito', 'Guayaquil', 'Cuenca', 'Ambato'].map(c => `<option value="${c}" ${user.ciudad === c ? 'selected' : ''}>${c}</option>`).join('')}
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs font-bold text-stone-600 mb-1">Sector / Barrio</label>
+                <input id="prof-sector" type="text" value="${user.sector || ''}" class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm" />
+              </div>
+            </div>
+            <button type="submit" class="w-full py-3 rounded-2xl bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-sm transition">
+              💾 Guardar Cambios de Perfil
+            </button>
+          </form>
+        </div>
+      `;
+    }
+
+    function handleProfileUpdate(e) {
+      e.preventDefault();
+      const user = getLoggedUser();
+      if (!user) return;
+      user.nombre = document.getElementById('prof-nombre').value.trim();
+      user.email = document.getElementById('prof-email').value.trim();
+      user.telefono = document.getElementById('prof-tel').value.trim();
+      user.ciudad = document.getElementById('prof-ciudad').value;
+      user.sector = document.getElementById('prof-sector').value.trim();
+
+      addAuditLog(`${user.nombre} (Usuario)`, 'CU04 - Perfil actualizado', 'Actualizó sus datos personales.');
+      saveDatabase();
+      showToast('Perfil actualizado correctamente.', 'success');
+      renderApp();
+    }
+
+    /**
+     * ============================================================================
+     * VISTA 3: PANEL DEL OPERADOR DE PUNTO GIRA (CU13 a CU20 + Flujo exacto)
+     * ============================================================================
+     */
+    function renderOperatorPortal(operator) {
+      if (!UI.operatorFoundUser && UI.operatorSearchCedula) {
+        UI.operatorFoundUser = DB.users.find(u => u.cedula === UI.operatorSearchCedula && u.role === 'usuario') || null;
+      }
+
+      const foundUser = UI.operatorFoundUser;
+      const pendingRequests = foundUser
+        ? DB.deliveries.filter(d => d.userId === foundUser.id && d.estado === 'Pendiente')
+        : [];
+
+      const activeMaterials = DB.materials.filter(m => m.activo);
+      const selectedMat = activeMaterials.find(m => m.id === UI.operatorMaterialId) || activeMaterials[0];
+      const pesoNum = parseFloat(UI.operatorPeso) || 0;
+      const calculatedPoints = selectedMat ? Math.round(pesoNum * selectedMat.puntosPorKg) : 0;
+
+      const filteredHistory = DB.deliveries.filter(d => {
+        if (UI.operatorHistoryFilter === 'Todos') return true;
+        return d.estado === UI.operatorHistoryFilter;
+      });
+
+      return `
+        <div class="min-h-screen flex flex-col bg-[#FAF8F0]">
+          <!-- Cabecera Operador -->
+          <header class="bg-[#2E6B24] text-white px-4 sm:px-6 py-4 shadow-md">
+            <div class="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
+              <div class="flex items-center gap-3">
+                ${GIRA_LOGO_SVG}
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h1 class="font-black text-lg sm:text-xl">Punto GIRA • Estación Operador</h1>
+                    <span class="bg-[#F7CD2B] text-[#2A2823] text-[10px] font-black px-2.5 py-0.5 rounded-full">CU13–CU20</span>
+                  </div>
+                  <p class="text-xs text-white/80">Operador: <strong>${operator.nombre}</strong></p>
+                </div>
+              </div>
+              <button onclick="logout()" class="bg-white/15 hover:bg-white/25 text-white text-xs font-bold px-4 py-2.5 rounded-full transition">
+                Cerrar Sesión (CU03)
+              </button>
+            </div>
+          </header>
+
+          <main class="flex-1 max-w-6xl w-full mx-auto px-4 py-6 space-y-6">
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              
+              <!-- Paso 1: Buscar Ciudadano por Cédula (CU14) -->
+              <section class="lg:col-span-5 space-y-4">
+                <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+                  <div class="flex items-center justify-between">
+                    <h2 class="font-black text-base text-[#2A2823]">1. Buscar Ciudadano (CU14)</h2>
+                    <span class="text-xs font-bold text-[#2EB5C0]">Por Cédula</span>
+                  </div>
+
+                  <div class="flex gap-2">
+                    <input
+                      id="op-search-input"
+                      type="text"
+                      value="${UI.operatorSearchCedula}"
+                      placeholder="Ej: 1723456789"
+                      onkeyup="if(event.key==='Enter') searchCitizenByCedula()"
+                      class="flex-1 px-4 py-3 rounded-2xl bg-[#FAF8F0] border-2 border-[#F7CD2B] font-mono font-bold text-sm focus:outline-none"
+                    />
+                    <button onclick="searchCitizenByCedula()" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-black px-4 py-3 rounded-2xl text-xs sm:text-sm transition">
+                      🔍 Buscar
+                    </button>
+                  </div>
+
+                  <div class="flex flex-wrap gap-1.5 text-[11px]">
+                    <span class="text-stone-500">Pruebas rápidas:</span>
+                    <button onclick="document.getElementById('op-search-input').value='1723456789'; searchCitizenByCedula();" class="underline font-bold text-[#2E6B24]">1723456789 (Carlos)</button>
+                    <span>•</span>
+                    <button onclick="document.getElementById('op-search-input').value='0918273645'; searchCitizenByCedula();" class="underline font-bold text-[#2E6B24]">0918273645 (María)</button>
+                  </div>
+
+                  ${foundUser ? `
+                    <div class="bg-[#FAF8F0] rounded-2xl p-4 border-2 border-[#58A636] space-y-2.5">
+                      <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-extrabold uppercase bg-[#58A636] text-white px-2.5 py-0.5 rounded-full">Ciudadano Verificado</span>
+                        <span class="font-mono text-xs font-bold text-stone-600">CI: ${foundUser.cedula}</span>
+                      </div>
+                      <p class="font-black text-lg text-[#2A2823]">${foundUser.nombre}</p>
+                      <p class="text-xs text-stone-600">📍 ${foundUser.ciudad} • 📞 ${foundUser.telefono || 'Sin teléfono'}</p>
+                      <div class="grid grid-cols-2 gap-2 pt-1">
+                        <div class="bg-white p-2.5 rounded-xl border border-stone-200">
+                          <span class="text-[10px] font-bold text-stone-400 uppercase block">Saldo Actual</span>
+                          <span class="font-black text-base text-[#2E6B24]">${foundUser.puntos} Recipuntos</span>
+                        </div>
+                        <div class="bg-white p-2.5 rounded-xl border border-stone-200">
+                          <span class="text-[10px] font-bold text-stone-400 uppercase block">Kg Acumulados</span>
+                          <span class="font-black text-base text-[#2A2823]">${Number(foundUser.kgAcumulados).toFixed(1)} kg</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <!-- Solicitudes pendientes del ciudadano (CU06) -->
+                    ${pendingRequests.length > 0 ? `
+                      <div class="bg-amber-50 border border-amber-300 rounded-2xl p-3.5 space-y-2">
+                        <p class="text-xs font-extrabold text-amber-900">📋 Solicitudes pre-registradas pendientes (${pendingRequests.length}):</p>
+                        ${pendingRequests.map(req => `
+                          <div class="bg-white p-2.5 rounded-xl border border-amber-200 flex items-center justify-between gap-2 text-xs">
+                            <div>
+                              <p class="font-bold text-[#2A2823]">${req.materialNombre} — ${req.pesoKg} kg</p>
+                              <p class="text-[11px] text-stone-500">Cód: ${req.codigoComprobante}</p>
+                            </div>
+                            <button onclick="loadPendingIntoForm('${req.id}')" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-extrabold px-2.5 py-1.5 rounded-lg text-[11px]">
+                              Cargar
+                            </button>
+                          </div>
+                        `).join('')}
+                      </div>
+                    ` : ''}
+                  ` : `
+                    <div class="bg-red-50 border border-red-200 rounded-2xl p-4 text-center text-xs text-red-700 font-semibold">
+                      No se encontró un ciudadano activo con esa cédula. Verifica el número ingresado.
+                    </div>
+                  `}
+                </div>
+              </section>
+
+              <!-- Paso 2: Registro, Validación y Cálculo Automático (CU15 - CU19) -->
+              <section class="lg:col-span-7 bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-5">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3">
+                  <div>
+                    <h2 class="font-black text-lg text-[#2A2823]">2. Registro y Validación de Entrega (CU15–CU19)</h2>
+                    <p class="text-xs text-stone-500">Verifica el material, ingresa el peso real en báscula y confirma la operación.</p>
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <!-- Punto GIRA -->
+                  <div class="sm:col-span-2">
+                    <label class="block text-xs font-bold uppercase text-stone-600 mb-1">Punto GIRA de recepción</label>
+                    <select id="op-punto" onchange="UI.operatorPunto=this.value" class="w-full px-3.5 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-semibold">
+                      ${DB.puntosGira.map(p => `<option value="${p.nombre}" ${UI.operatorPunto === p.nombre ? 'selected' : ''}>${p.ciudad} — ${p.nombre}</option>`).join('')}
+                    </select>
+                  </div>
+
+                  <!-- Material (CU15) -->
+                  <div>
+                    <label class="block text-xs font-bold uppercase text-stone-600 mb-1">Material entregado (CU15)</label>
+                    <select id="op-material" onchange="UI.operatorMaterialId=this.value; renderApp();" class="w-full px-3.5 py-3 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm font-bold">
+                      ${activeMaterials.map(m => `
+                        <option value="${m.id}" ${m.id === UI.operatorMaterialId ? 'selected' : ''}>
+                          ${m.icon} ${m.nombre} (${m.puntosPorKg} pts/kg)
+                        </option>
+                      `).join('')}
+                    </select>
+                  </div>
+
+                  <!-- Peso real (CU16) -->
+                  <div>
+                    <label class="block text-xs font-bold uppercase text-stone-600 mb-1">Peso real en báscula (kg) (CU16)</label>
+                    <input
+                      id="op-peso"
+                      type="number"
+                      step="0.1"
+                      min="0.1"
+                      value="${UI.operatorPeso}"
+                      oninput="UI.operatorPeso=this.value; updateOperatorCalc();"
+                      class="w-full px-4 py-3 rounded-2xl bg-[#FAF8F0] border-2 border-[#58A636] text-base font-black text-[#2A2823]"
+                    />
+                  </div>
+                </div>
+
+                <!-- Verificación de condiciones (CU17) -->
+                <div class="bg-[#FAF8F0] p-4 rounded-2xl border border-[#E5E0CC] space-y-2.5">
+                  <p class="text-xs font-extrabold uppercase text-[#2E6B24]">Verificación de condiciones del material (CU17)</p>
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs font-semibold">
+                    <label class="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-stone-200 cursor-pointer">
+                      <input type="checkbox" class="op-cond w-4 h-4 accent-[#58A636]" value="Material limpio y enjuagado" checked />
+                      <span>Material limpio y enjuagado</span>
+                    </label>
+                    <label class="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-stone-200 cursor-pointer">
+                      <input type="checkbox" class="op-cond w-4 h-4 accent-[#58A636]" value="Seco y libre de líquidos" checked />
+                      <span>Seco y libre de líquidos</span>
+                    </label>
+                    <label class="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-stone-200 cursor-pointer">
+                      <input type="checkbox" class="op-cond w-4 h-4 accent-[#58A636]" value="Sin residuos orgánicos" checked />
+                      <span>Sin residuos orgánicos</span>
+                    </label>
+                    <label class="flex items-center gap-2 bg-white p-2.5 rounded-xl border border-stone-200 cursor-pointer">
+                      <input type="checkbox" class="op-cond w-4 h-4 accent-[#58A636]" value="Compactado / Clasificado" checked />
+                      <span>Compactado / Clasificado</span>
+                    </label>
+                  </div>
+                </div>
+
+                <!-- Cálculo Automático en Tiempo Real -->
+                <div class="bg-[#F7CD2B]/30 border-2 border-[#F7CD2B] rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+                  <div class="space-y-0.5">
+                    <p class="text-xs font-bold text-stone-700">
+                      Cálculo automático: <span id="op-calc-formula" class="font-mono font-extrabold">${pesoNum} kg × ${selectedMat ? selectedMat.puntosPorKg : 0} Recipuntos/kg</span>
+                    </p>
+                    <p class="text-[11px] text-stone-600">Se sumarán directamente al saldo del ciudadano al confirmar.</p>
+                  </div>
+                  <div class="text-right">
+                    <span class="text-[11px] font-extrabold uppercase text-[#2E6B24] block">Total a Acreditar</span>
+                    <span id="op-calc-total" class="text-2xl sm:text-3xl font-black text-[#2E6B24]">${calculatedPoints} Recipuntos</span>
+                  </div>
+                </div>
+
+                <div>
+                  <label class="block text-xs font-bold text-stone-600 mb-1">Observaciones / Motivo (en caso de rechazo)</label>
+                  <input id="op-obs" type="text" value="${UI.operatorObs}" oninput="UI.operatorObs=this.value" placeholder="Opcional para aprobación; recomendado si se rechaza la entrega..." class="w-full px-4 py-2.5 rounded-2xl bg-[#FAF8F0] border border-[#D8D2BE] text-sm" />
+                </div>
+
+                <!-- Botones de Acción (CU18, CU19) -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+                  <button onclick="processOperatorDelivery('Aprobado')" class="py-4 px-5 rounded-2xl bg-[#58A636] hover:bg-[#2E6B24] text-white font-black text-sm shadow-lg transition flex items-center justify-center gap-2">
+                    ✅ CONFIRMAR RECICLAJE
+                  </button>
+                  <button onclick="processOperatorDelivery('Rechazado')" class="py-4 px-5 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-sm shadow-md transition flex items-center justify-center gap-2">
+                    ❌ RECHAZAR ENTREGA
+                  </button>
+                </div>
+              </section>
+            </div>
+
+            <!-- Paso 3: Consulta de Reciclajes Atendidos (CU20) -->
+            <section class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 class="font-black text-lg text-[#2A2823]">📋 Reciclajes Atendidos y Solicitudes (CU20)</h3>
+                  <p class="text-xs text-stone-500">Consulta operaciones aprobadas, pendientes o rechazadas y reimprime comprobantes.</p>
+                </div>
+                <div class="flex gap-1.5 bg-[#FAF8F0] p-1 rounded-2xl border border-[#E5E0CC]">
+                  ${['Todos', 'Aprobado', 'Pendiente', 'Rechazado'].map(st => `
+                    <button onclick="UI.operatorHistoryFilter='${st}'; renderApp();" class="px-3 py-1.5 rounded-xl text-xs font-extrabold transition ${UI.operatorHistoryFilter === st ? 'bg-[#2A2823] text-[#F7CD2B]' : 'text-stone-600 hover:text-black'}">
+                      ${st}
+                    </button>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="overflow-x-auto">
+                <table class="w-full text-left text-xs sm:text-sm">
+                  <thead>
+                    <tr class="border-b border-stone-200 text-stone-500 text-xs uppercase">
+                      <th class="py-3 px-3">Comprobante</th>
+                      <th class="py-3 px-3">Ciudadano / Cédula</th>
+                      <th class="py-3 px-3">Material</th>
+                      <th class="py-3 px-3">Peso</th>
+                      <th class="py-3 px-3">Puntos</th>
+                      <th class="py-3 px-3">Estado</th>
+                      <th class="py-3 px-3 text-right">Comprobante</th>
+                    </tr>
+                  </thead>
+                  <tbody class="divide-y divide-stone-100">
+                    ${filteredHistory.map(d => `
+                      <tr class="hover:bg-[#FAF8F0]">
+                        <td class="py-3 px-3 font-mono font-bold">${d.codigoComprobante}</td>
+                        <td class="py-3 px-3">
+                          <p class="font-bold text-[#2A2823]">${d.userNombre}</p>
+                          <p class="text-[11px] font-mono text-stone-500">${d.userCedula}</p>
+                        </td>
+                        <td class="py-3 px-3 font-semibold">${d.materialNombre}</td>
+                        <td class="py-3 px-3">${Number(d.pesoKg).toFixed(2)} kg</td>
+                        <td class="py-3 px-3 font-black text-[#2E6B24]">+${d.totalPuntos} pts</td>
+                        <td class="py-3 px-3">
+                          <span class="px-2.5 py-1 rounded-full text-xs font-extrabold ${
+                            d.estado === 'Aprobado' ? 'bg-emerald-100 text-emerald-800' :
+                            d.estado === 'Rechazado' ? 'bg-red-100 text-red-800' :
+                            'bg-amber-100 text-amber-800'
+                          }">
+                            ${d.estado}
+                          </span>
+                        </td>
+                        <td class="py-3 px-3 text-right space-x-1">
+                          ${d.estado === 'Pendiente' ? `
+                            <button onclick="loadPendingIntoForm('${d.id}')" class="bg-[#58A636] text-white font-bold text-xs px-2.5 py-1.5 rounded-xl">
+                              Atender
+                            </button>
+                          ` : ''}
+                          <button onclick="viewReceiptModal('${d.id}')" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-extrabold text-xs px-2.5 py-1.5 rounded-xl">
+                            📄 Ver
+                          </button>
+                        </td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          </main>
+        </div>
+      `;
+    }
+
+    function searchCitizenByCedula() {
+      const input = document.getElementById('op-search-input');
+      const cedula = input ? input.value.trim() : '';
+      UI.operatorSearchCedula = cedula;
+      const found = DB.users.find(u => u.cedula === cedula && u.role === 'usuario');
+      UI.operatorFoundUser = found || null;
+      if (found) {
+        showToast(`Ciudadano encontrado: ${found.nombre} (${found.puntos} Recipuntos)`, 'success');
+      } else {
+        showToast('No existe ningún ciudadano con esa cédula.', 'warning');
+      }
+      renderApp();
+    }
+
+    function updateOperatorCalc() {
+      const mat = DB.materials.find(m => m.id === UI.operatorMaterialId);
+      const peso = parseFloat(UI.operatorPeso) || 0;
+      const ptsPerKg = mat ? mat.puntosPorKg : 0;
+      const total = Math.round(peso * ptsPerKg);
+
+      const fEl = document.getElementById('op-calc-formula');
+      const tEl = document.getElementById('op-calc-total');
+      if (fEl) fEl.textContent = `${peso} kg × ${ptsPerKg} Recipuntos/kg`;
+      if (tEl) tEl.textContent = `${total} Recipuntos`;
+    }
+
+    let activePendingDeliveryId = null;
+
+    function loadPendingIntoForm(deliveryId) {
+      const req = DB.deliveries.find(d => d.id === deliveryId);
+      if (!req) return;
+      activePendingDeliveryId = req.id;
+      UI.operatorSearchCedula = req.userCedula;
+      UI.operatorFoundUser = DB.users.find(u => u.id === req.userId) || null;
+      UI.operatorMaterialId = req.materialId;
+      UI.operatorPeso = String(req.pesoKg);
+      UI.operatorPunto = req.puntoNombre;
+      UI.operatorObs = req.observacion || '';
+      showToast(`Solicitud ${req.codigoComprobante} cargada para validación.`, 'info');
+      renderApp();
+    }
+
+    // CU17, CU18, CU19: Confirmar o Rechazar Reciclaje y Generar Comprobante
+    function processOperatorDelivery(decision) {
+      const operator = getLoggedUser();
+      const citizen = UI.operatorFoundUser;
+      if (!citizen) {
+        showToast('Primero busca y selecciona un ciudadano válido por cédula.', 'error');
+        return;
+      }
+
+      const mat = DB.materials.find(m => m.id === UI.operatorMaterialId);
+      const peso = parseFloat(UI.operatorPeso);
+      if (!mat || isNaN(peso) || peso <= 0) {
+        showToast('Ingresa un peso válido mayor a 0 kg.', 'warning');
+        return;
+      }
+
+      const checkedBoxes = Array.from(document.querySelectorAll('.op-cond:checked')).map(cb => cb.value);
+      const obs = document.getElementById('op-obs').value.trim();
+      const puntoNombre = document.getElementById('op-punto').value;
+
+      if (decision === 'Aprobado' && checkedBoxes.length === 0) {
+        showToast('Verifica al menos una condición del material antes de aprobar.', 'warning');
+        return;
+      }
+
+      const totalPuntos = decision === 'Aprobado' ? Math.round(peso * mat.puntosPorKg) : 0;
+      const code = 'GIRA-' + Math.floor(10000 + Math.random() * 90000);
+
+      let deliveryRecord = null;
+
+      if (activePendingDeliveryId) {
+        deliveryRecord = DB.deliveries.find(d => d.id === activePendingDeliveryId);
+      }
+
+      if (deliveryRecord) {
+        deliveryRecord.codigoComprobante = code;
+        deliveryRecord.materialId = mat.id;
+        deliveryRecord.materialNombre = mat.nombre;
+        deliveryRecord.pesoKg = peso;
+        deliveryRecord.puntosPorKg = mat.puntosPorKg;
+        deliveryRecord.totalPuntos = totalPuntos;
+        deliveryRecord.estado = decision;
+        deliveryRecord.condiciones = checkedBoxes.length ? checkedBoxes : ['No cumple condiciones mínimas'];
+        deliveryRecord.puntoNombre = puntoNombre;
+        deliveryRecord.operadorNombre = operator.nombre;
+        deliveryRecord.fecha = formatNow();
+        deliveryRecord.observacion = obs || (decision === 'Aprobado' ? 'Entrega validada en punto.' : 'Material rechazado por condiciones.');
+        activePendingDeliveryId = null;
+      } else {
+        deliveryRecord = {
+          id: 'REC-' + Date.now(),
+          codigoComprobante: code,
+          userId: citizen.id,
+          userCedula: citizen.cedula,
+          userNombre: citizen.nombre,
+          materialId: mat.id,
+          materialNombre: mat.nombre,
+          pesoKg: peso,
+          puntosPorKg: mat.puntosPorKg,
+          totalPuntos,
+          estado: decision,
+          condiciones: checkedBoxes.length ? checkedBoxes : ['No cumple condiciones mínimas'],
+          puntoNombre,
+          operadorNombre: operator.nombre,
+          fecha: formatNow(),
+          observacion: obs || (decision === 'Aprobado' ? 'Entrega validada en punto.' : 'Material rechazado por condiciones.')
+        };
+        DB.deliveries.unshift(deliveryRecord);
+      }
+
+      if (decision === 'Aprobado') {
+        citizen.puntos += totalPuntos;
+        citizen.kgAcumulados = Number((citizen.kgAcumulados + peso).toFixed(2));
+        addAuditLog(
+          `${operator.nombre} (Operador)`,
+          'CU18/CU19 - Reciclaje Confirmado',
+          `Acreditados +${totalPuntos} Recipuntos a ${citizen.nombre} (${peso} kg ${mat.nombre}). Nuevo saldo: ${citizen.puntos}.`
+        );
+        showToast(`✅ ¡Reciclaje confirmado! +${totalPuntos} Recipuntos sumados a ${citizen.nombre}.`, 'success');
+      } else {
+        addAuditLog(
+          `${operator.nombre} (Operador)`,
+          'CU18 - Entrega Rechazada',
+          `Entrega rechazada para ${citizen.nombre} (${mat.nombre}). Motivo: ${deliveryRecord.observacion}`
+        );
+        showToast(`❌ Entrega marcada como Rechazada. Comprobante generado.`, 'warning');
+      }
+
+      UI.operatorObs = '';
+      saveDatabase();
+      renderApp();
+      viewReceiptModal(deliveryRecord.id);
+    }
+
+    /**
+     * ============================================================================
+     * VISTA 4: PANEL DE ADMINISTRADOR (CU21 a CU34)
+     * ============================================================================
+     */
+    function renderAdminPortal(admin) {
+      const adminTabs = [
+        { id: 'dashboard', label: 'Reporte & Estadísticas', icon: '📊', cu: 'CU30-32' },
+        { id: 'usuarios', label: 'Usuarios y Operadores', icon: '👥', cu: 'CU22-23' },
+        { id: 'materiales', label: 'Materiales y Puntos', icon: '♻️', cu: 'CU24-25' },
+        { id: 'recompensas', label: 'Recompensas y Stock', icon: '🎁', cu: 'CU26-29' },
+        { id: 'canjes', label: 'Supervisar Canjes', icon: '🎟️', cu: 'CU33' },
+        { id: 'auditoria', label: 'Historial Operaciones', icon: '📜', cu: 'CU34' },
+      ];
+
+      return `
+        <div class="min-h-screen flex flex-col bg-[#FAF8F0]">
+          <header class="bg-[#2A2823] text-white px-4 sm:px-6 pt-4 pb-5 shadow-md">
+            <div class="max-w-7xl mx-auto">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="flex items-center gap-3">
+                  ${GIRA_LOGO_SVG}
+                  <div>
+                    <div class="flex items-center gap-2">
+                      <h1 class="font-black text-lg sm:text-xl text-[#F7CD2B]">app gira • Administración</h1>
+                      <span class="bg-[#2EB5C0] text-white text-[10px] font-black px-2.5 py-0.5 rounded-full">CU21–CU34</span>
+                    </div>
+                    <p class="text-xs text-stone-300">Administrador: <strong>${admin.nombre}</strong></p>
+                  </div>
+                </div>
+
+                <div class="flex items-center gap-2">
+                  <button onclick="resetDemoDatabase()" class="bg-white/10 hover:bg-white/20 text-xs font-bold px-3 py-2 rounded-full transition">
+                    🔄 Reset Demo
+                  </button>
+                  <button onclick="logout()" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] text-xs font-black px-4 py-2 rounded-full transition">
+                    Salir (CU03)
+                  </button>
+                </div>
+              </div>
+
+              <nav class="mt-4 flex gap-1.5 overflow-x-auto custom-scroll pb-1">
+                ${adminTabs.map(t => `
+                  <button onclick="UI.adminTab='${t.id}'; renderApp();" class="shrink-0 px-3.5 py-2 rounded-2xl text-xs font-extrabold transition flex items-center gap-1.5 ${UI.adminTab === t.id ? 'bg-[#F7CD2B] text-[#2A2823]' : 'bg-white/10 hover:bg-white/20 text-white'}">
+                    <span>${t.icon}</span>
+                    <span>${t.label}</span>
+                  </button>
+                `).join('')}
+              </nav>
+            </div>
+          </header>
+
+          <main class="flex-1 max-w-7xl w-full mx-auto px-4 py-6">
+            ${UI.adminTab === 'dashboard' ? renderAdminDashboard() : ''}
+            ${UI.adminTab === 'usuarios' ? renderAdminUsers() : ''}
+            ${UI.adminTab === 'materiales' ? renderAdminMaterials() : ''}
+            ${UI.adminTab === 'recompensas' ? renderAdminRewards() : ''}
+            ${UI.adminTab === 'canjes' ? renderAdminRedemptions() : ''}
+            ${UI.adminTab === 'auditoria' ? renderAdminAudit() : ''}
+          </main>
+        </div>
+      `;
+    }
+
+    // CU30, CU31, CU32: Reporte general, estadísticas visuales y exportación de informes
+    function renderAdminDashboard() {
+      const approved = DB.deliveries.filter(d => d.estado === 'Aprobado');
+      const totalKg = approved.reduce((acc, d) => acc + Number(d.pesoKg), 0);
+      const totalPointsIssued = approved.reduce((acc, d) => acc + Number(d.totalPuntos), 0);
+      const totalCitizens = DB.users.filter(u => u.role === 'usuario').length;
+      const totalRedemptions = DB.redemptions.length;
+
+      // Agrupar kg por material para gráfico de barras
+      const materialStats = DB.materials.map(m => {
+        const kg = approved.filter(d => d.materialId === m.id).reduce((s, d) => s + Number(d.pesoKg), 0);
+        return { nombre: m.nombre, icon: m.icon, kg, color: m.color };
+      });
+      const maxKg = Math.max(...materialStats.map(s => s.kg), 1);
+
+      return `
+        <div class="space-y-6">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-2xl font-black text-[#2A2823]">📊 Reporte General y Estadísticas (CU30, CU31)</h2>
+              <p class="text-xs sm:text-sm text-stone-600">Indicadores globales de impacto ambiental y economía circular en Puntos GIRA.</p>
+            </div>
+            <div class="flex gap-2">
+              <button onclick="exportReportCSV()" class="bg-[#58A636] hover:bg-[#2E6B24] text-white text-xs font-extrabold px-4 py-2.5 rounded-2xl shadow-xs transition">
+                📥 Exportar CSV (CU32)
+              </button>
+              <button onclick="exportReportJSON()" class="bg-[#2EB5C0] hover:bg-teal-700 text-white text-xs font-extrabold px-4 py-2.5 rounded-2xl shadow-xs transition">
+                📥 Exportar JSON (CU32)
+              </button>
+            </div>
+          </div>
+
+          <!-- KPIs -->
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm">
+              <span class="text-xs font-bold uppercase text-stone-400">Total Reciclado</span>
+              <p class="text-3xl font-black text-[#58A636] mt-1">${totalKg.toFixed(2)} kg</p>
+              <p class="text-xs text-stone-500 mt-1">${approved.length} entregas aprobadas</p>
+            </div>
+            <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm">
+              <span class="text-xs font-bold uppercase text-stone-400">Recipuntos Emitidos</span>
+              <p class="text-3xl font-black text-[#2E6B24] mt-1">${totalPointsIssued} pts</p>
+              <p class="text-xs text-stone-500 mt-1">Acreditados a ciudadanos</p>
+            </div>
+            <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm">
+              <span class="text-xs font-bold uppercase text-stone-400">Ciudadanos Activos</span>
+              <p class="text-3xl font-black text-[#2A2823] mt-1">${totalCitizens}</p>
+              <p class="text-xs text-stone-500 mt-1">Comunidad registrada</p>
+            </div>
+            <div class="bg-white rounded-3xl p-5 border border-[#E5E0CC] shadow-sm">
+              <span class="text-xs font-bold uppercase text-stone-400">Recompensas Canjeadas</span>
+              <p class="text-3xl font-black text-[#2EB5C0] mt-1">${totalRedemptions}</p>
+              <p class="text-xs text-stone-500 mt-1">Beneficios entregados</p>
+            </div>
+          </div>
+
+          <!-- Gráfico Estadístico por Material -->
+          <div class="bg-white rounded-3xl p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+            <h3 class="font-black text-base text-[#2A2823]">📈 Kilogramos Recuperados por Tipo de Material</h3>
+            <div class="space-y-3.5">
+              ${materialStats.map(st => {
+                const pct = Math.round((st.kg / maxKg) * 100);
+                return `
+                  <div class="space-y-1">
+                    <div class="flex justify-between text-xs font-bold">
+                      <span>${st.icon} ${st.nombre}</span>
+                      <span class="text-[#2E6B24]">${st.kg.toFixed(2)} kg</span>
+                    </div>
+                    <div class="w-full h-3.5 bg-[#FAF8F0] rounded-full overflow-hidden border border-stone-200">
+                      <div class="h-full rounded-full transition-all duration-500" style="width: ${pct}%; background-color: ${st.color};"></div>
+                    </div>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function exportReportCSV() {
+      const headers = ['ID', 'Comprobante', 'Fecha', 'Cedula', 'Ciudadano', 'Material', 'Peso_Kg', 'Puntos_Kg', 'Total_Puntos', 'Estado', 'Punto_GIRA'];
+      const rows = DB.deliveries.map(d => [
+        d.id, d.codigoComprobante, d.fecha, d.userCedula, `"${d.userNombre}"`, `"${d.materialNombre}"`, d.pesoKg, d.puntosPorKg, d.totalPuntos, d.estado, `"${d.puntoNombre}"`
+      ].join(','));
+      const csv = [headers.join(','), ...rows].join('\n');
+      downloadFile(csv, 'Informe_Reciclaje_GIRA.csv', 'text/csv;charset=utf-8;');
+      addAuditLog('Administrador', 'CU32 - Exportar informe CSV', 'Descargó reporte general en formato CSV.');
+      saveDatabase();
+      showToast('Informe CSV exportado correctamente.', 'success');
+    }
+
+    function exportReportJSON() {
+      const payload = {
+        fechaExportacion: formatNow(),
+        resumen: {
+          usuarios: DB.users.length,
+          entregas: DB.deliveries.length,
+          canjes: DB.redemptions.length
+        },
+        entregas: DB.deliveries,
+        canjes: DB.redemptions
+      };
+      downloadFile(JSON.stringify(payload, null, 2), 'Informe_General_GIRA.json', 'application/json');
+      addAuditLog('Administrador', 'CU32 - Exportar informe JSON', 'Descargó reporte general en formato JSON.');
+      saveDatabase();
+      showToast('Informe JSON exportado correctamente.', 'success');
+    }
+
+    function downloadFile(content, filename) { saveFile(content, filename); }
+
+    // Guardado de archivos: en la app Android usa Filesystem + Share; en navegador, descarga directa
+    async function saveFile(data, filename, okMsg) {
+      try {
+        const cap = window.Capacitor;
+        if (cap && cap.isNativePlatform && cap.isNativePlatform()) {
+          const { Filesystem, Share } = cap.Plugins;
+          const w = await Filesystem.writeFile({ path: filename, data: String(data), directory: 'CACHE', encoding: 'utf8' });
+          await Share.share({ title: filename, url: w.uri, dialogTitle: 'Guardar o compartir archivo' });
+        } else {
+          const url = URL.createObjectURL(new Blob([data], { type: 'text/plain;charset=utf-8' }));
+          const a = document.createElement('a');
+          a.href = url; a.download = filename;
+          document.body.appendChild(a); a.click(); a.remove();
+          URL.revokeObjectURL(url);
+        }
+        if (okMsg) showToast(okMsg, 'success');
+      } catch (e) {
+        if (!/cancel/i.test(String((e && e.message) || e))) showToast('No se pudo guardar el archivo.', 'error');
+      }
+    }
+
+    // CU22 & CU23: Gestionar Usuarios y Operadores
+    function renderAdminUsers() {
+      return `
+        <div class="space-y-6">
+          <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+            <h2 class="text-xl font-black text-[#2A2823]">👥 Gestión de Usuarios y Operadores (CU22, CU23)</h2>
+
+            <!-- Formulario rápido para crear Usuario u Operador -->
+            <form onsubmit="adminCreateUser(event)" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 bg-[#FAF8F0] p-4 rounded-2xl border border-[#E5E0CC]">
+              <input id="adm-u-ced" type="text" required placeholder="Cédula" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-mono" />
+              <input id="adm-u-nom" type="text" required placeholder="Nombre completo" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+              <input id="adm-u-ema" type="email" required placeholder="Correo" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+              <select id="adm-u-rol" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-bold">
+                <option value="usuario">Rol: Ciudadano</option>
+                <option value="operador">Rol: Operador</option>
+                <option value="admin">Rol: Administrador</option>
+              </select>
+              <input id="adm-u-pas" type="text" required value="123" placeholder="Contraseña" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+              <button type="submit" class="bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-xs px-4 py-2 rounded-xl transition">
+                + Crear Cuenta
+              </button>
+            </form>
+
+            <div class="overflow-x-auto">
+              <table class="w-full text-left text-xs sm:text-sm">
+                <thead>
+                  <tr class="border-b border-stone-200 text-stone-500 text-xs uppercase">
+                    <th class="py-3 px-3">Cédula</th>
+                    <th class="py-3 px-3">Nombre</th>
+                    <th class="py-3 px-3">Rol</th>
+                    <th class="py-3 px-3">Recipuntos</th>
+                    <th class="py-3 px-3">Estado</th>
+                    <th class="py-3 px-3 text-right">Acciones</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-stone-100">
+                  ${DB.users.map(u => `
+                    <tr>
+                      <td class="py-3 px-3 font-mono font-bold">${u.cedula}</td>
+                      <td class="py-3 px-3">
+                        <p class="font-bold">${u.nombre}</p>
+                        <p class="text-[11px] text-stone-500">${u.email}</p>
+                      </td>
+                      <td class="py-3 px-3">
+                        <select onchange="adminChangeUserRole('${u.id}', this.value)" class="px-2.5 py-1 rounded-lg border border-stone-300 text-xs font-bold bg-white">
+                          <option value="usuario" ${u.role === 'usuario' ? 'selected' : ''}>Usuario</option>
+                          <option value="operador" ${u.role === 'operador' ? 'selected' : ''}>Operador</option>
+                          <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option>
+                        </select>
+                      </td>
+                      <td class="py-3 px-3 font-black text-[#2E6B24]">${u.puntos} pts</td>
+                      <td class="py-3 px-3">
+                        <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${u.activo ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                          ${u.activo ? 'Activo' : 'Inactivo'}
+                        </span>
+                      </td>
+                      <td class="py-3 px-3 text-right">
+                        <button onclick="adminToggleUserStatus('${u.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold ${u.activo ? 'bg-red-100 text-red-700 hover:bg-red-200' : 'bg-emerald-100 text-emerald-800 hover:bg-emerald-200'}">
+                          ${u.activo ? 'Desactivar' : 'Activar'}
+                        </button>
+                      </td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function adminCreateUser(e) {
+      e.preventDefault();
+      const cedula = document.getElementById('adm-u-ced').value.trim();
+      const nombre = document.getElementById('adm-u-nom').value.trim();
+      const email = document.getElementById('adm-u-ema').value.trim();
+      const role = document.getElementById('adm-u-rol').value;
+      const password = document.getElementById('adm-u-pas').value.trim();
+
+      if (DB.users.some(u => u.cedula === cedula)) {
+        showToast('Ya existe un usuario con esa cédula.', 'error');
+        return;
+      }
+
+      DB.users.push({
+        id: 'u-' + Date.now(),
+        cedula,
+        nombre,
+        email,
+        telefono: '0990000000',
+        ciudad: 'Quito',
+        password,
+        role,
+        activo: true,
+        puntos: 0,
+        kgAcumulados: 0,
+        fechaRegistro: formatNow().split(' ')[0]
+      });
+
+      addAuditLog('Administrador', 'CU22/CU23 - Cuenta creada', `Creó cuenta ${role} para ${nombre} (${cedula}).`);
+      saveDatabase();
+      showToast(`Cuenta de ${nombre} (${role}) creada.`, 'success');
+      renderApp();
+    }
+
+    function adminChangeUserRole(userId, newRole) {
+      const u = DB.users.find(item => item.id === userId);
+      if (!u) return;
+      u.role = newRole;
+      addAuditLog('Administrador', 'CU22/CU23 - Cambio de rol', `Cambió rol de ${u.nombre} a ${newRole}.`);
+      saveDatabase();
+      showToast(`Rol de ${u.nombre} actualizado a ${newRole}.`, 'info');
+      renderApp();
+    }
+
+    function adminToggleUserStatus(userId) {
+      const u = DB.users.find(item => item.id === userId);
+      if (!u) return;
+      if (u.id === DB.currentUser) {
+        showToast('No puedes desactivar tu propia sesión activa.', 'warning');
+        return;
+      }
+      u.activo = !u.activo;
+      addAuditLog('Administrador', 'CU22/CU23 - Estado cuenta', `${u.activo ? 'Activó' : 'Desactivó'} la cuenta de ${u.nombre}.`);
+      saveDatabase();
+      showToast(`Estado actualizado para ${u.nombre}.`, 'info');
+      renderApp();
+    }
+
+    // CU24 & CU25: Gestionar Materiales y Equivalencias de Puntos
+    function renderAdminMaterials() {
+      return `
+        <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-5">
+          <div>
+            <h2 class="text-xl font-black text-[#2A2823]">♻️ Gestión de Materiales y Equivalencias (CU24, CU25)</h2>
+            <p class="text-xs text-stone-500">Agrega nuevos materiales reciclables o ajusta los Recipuntos otorgados por kilogramo.</p>
+          </div>
+
+          <form onsubmit="adminAddMaterial(event)" class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 bg-[#FAF8F0] p-4 rounded-2xl border border-[#E5E0CC]">
+            <input id="adm-m-nom" type="text" required placeholder="Nombre material (ej: Aceite usado)" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-semibold" />
+            <input id="adm-m-cat" type="text" required placeholder="Categoría (ej: Líquidos)" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+            <input id="adm-m-pts" type="number" min="1" required placeholder="Recipuntos / kg" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-bold" />
+            <input id="adm-m-ins" type="text" required placeholder="Condiciones de entrega" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+            <button type="submit" class="bg-[#58A636] hover:bg-[#2E6B24] text-white font-extrabold text-xs px-4 py-2 rounded-xl">
+              + Agregar Material
+            </button>
+          </form>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+            ${DB.materials.map(m => `
+              <div class="p-4 rounded-2xl border border-[#E5E0CC] bg-[#FAF8F0] flex flex-col justify-between gap-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-center gap-2.5">
+                    <span class="text-2xl">${m.icon}</span>
+                    <div>
+                      <h3 class="font-extrabold text-sm text-[#2A2823]">${m.nombre}</h3>
+                      <p class="text-[11px] text-stone-500">${m.categoria} • ${m.instrucciones}</p>
+                    </div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[11px] font-bold ${m.activo ? 'bg-emerald-100 text-emerald-800' : 'bg-stone-200 text-stone-600'}">
+                    ${m.activo ? 'Activo' : 'Inactivo'}
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-stone-200">
+                  <div class="flex items-center gap-2">
+                    <label class="text-xs font-bold text-stone-600">Recipuntos/kg:</label>
+                    <input type="number" min="1" value="${m.puntosPorKg}" onchange="adminUpdateMaterialPts('${m.id}', this.value)" class="w-20 px-2.5 py-1 rounded-xl bg-white border border-stone-300 text-xs font-black text-[#2E6B24]" />
+                  </div>
+                  <button onclick="adminToggleMaterial('${m.id}')" class="text-xs font-bold px-3 py-1.5 rounded-xl bg-white border border-stone-300 hover:bg-stone-100">
+                    ${m.activo ? 'Desactivar' : 'Activar'}
+                  </button>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    function adminAddMaterial(e) {
+      e.preventDefault();
+      const nombre = document.getElementById('adm-m-nom').value.trim();
+      const categoria = document.getElementById('adm-m-cat').value.trim();
+      const puntosPorKg = parseInt(document.getElementById('adm-m-pts').value, 10) || 10;
+      const instrucciones = document.getElementById('adm-m-ins').value.trim();
+
+      DB.materials.push({
+        id: 'mat-' + Date.now(),
+        nombre,
+        categoria,
+        puntosPorKg,
+        instrucciones,
+        color: '#58A636',
+        icon: '♻️',
+        activo: true
+      });
+      addAuditLog('Administrador', 'CU24 - Material agregado', `Agregó "${nombre}" con equivalencia de ${puntosPorKg} Recipuntos/kg.`);
+      saveDatabase();
+      showToast(`Material "${nombre}" agregado correctamente.`, 'success');
+      renderApp();
+    }
+
+    function adminUpdateMaterialPts(matId, val) {
+      const m = DB.materials.find(item => item.id === matId);
+      const pts = parseInt(val, 10);
+      if (!m || isNaN(pts) || pts <= 0) return;
+      m.puntosPorKg = pts;
+      addAuditLog('Administrador', 'CU25 - Equivalencia actualizada', `Actualizó "${m.nombre}" a ${pts} Recipuntos/kg.`);
+      saveDatabase();
+      showToast(`Tarifa de ${m.nombre} actualizada a ${pts} pts/kg.`, 'success');
+      renderApp();
+    }
+
+    function adminToggleMaterial(matId) {
+      const m = DB.materials.find(item => item.id === matId);
+      if (!m) return;
+      m.activo = !m.activo;
+      addAuditLog('Administrador', 'CU24 - Estado material', `${m.activo ? 'Activó' : 'Desactivó'} material "${m.nombre}".`);
+      saveDatabase();
+      renderApp();
+    }
+
+    // CU26, CU27, CU28, CU29: Gestión de Recompensas y Control de Existencias (Stock)
+    function renderAdminRewards() {
+      return `
+        <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-5">
+          <div>
+            <h2 class="text-xl font-black text-[#2A2823]">🎁 Gestión de Recompensas e Inventario (CU26–CU29)</h2>
+            <p class="text-xs text-stone-500">Agrega premios, modifica costos en Recipuntos, controla stock y activa o desactiva beneficios.</p>
+          </div>
+
+          <form onsubmit="adminAddReward(event)" class="grid grid-cols-1 sm:grid-cols-5 gap-2.5 bg-[#FAF8F0] p-4 rounded-2xl border border-[#E5E0CC]">
+            <input id="adm-r-tit" type="text" required placeholder="Título de recompensa" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-semibold" />
+            <input id="adm-r-cat" type="text" required placeholder="Categoría" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs" />
+            <input id="adm-r-pts" type="number" min="10" required placeholder="Costo Recipuntos" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-bold" />
+            <input id="adm-r-stk" type="number" min="0" required placeholder="Stock inicial" class="px-3 py-2 rounded-xl bg-white border border-stone-300 text-xs font-bold" />
+            <button type="submit" class="bg-[#F7CD2B] hover:bg-[#E0B516] text-[#2A2823] font-black text-xs px-4 py-2 rounded-xl">
+              + Agregar Recompensa
+            </button>
+          </form>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs sm:text-sm">
+              <thead>
+                <tr class="border-b border-stone-200 text-stone-500 text-xs uppercase">
+                  <th class="py-3 px-3">Recompensa</th>
+                  <th class="py-3 px-3">Costo (Pts) (CU27)</th>
+                  <th class="py-3 px-3">Existencias / Stock (CU29)</th>
+                  <th class="py-3 px-3">Estado (CU28)</th>
+                  <th class="py-3 px-3 text-right">Acciones</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100">
+                ${DB.rewards.map(r => `
+                  <tr>
+                    <td class="py-3 px-3">
+                      <p class="font-bold text-[#2A2823]">${r.titulo}</p>
+                      <p class="text-[11px] text-stone-500">${r.categoria}</p>
+                    </td>
+                    <td class="py-3 px-3">
+                      <input type="number" min="5" value="${r.costoPuntos}" onchange="adminEditReward('${r.id}', 'costoPuntos', this.value)" class="w-24 px-2.5 py-1 rounded-xl border border-stone-300 text-xs font-black text-[#2E6B24]" />
+                    </td>
+                    <td class="py-3 px-3">
+                      <input type="number" min="0" value="${r.stock}" onchange="adminEditReward('${r.id}', 'stock', this.value)" class="w-20 px-2.5 py-1 rounded-xl border border-stone-300 text-xs font-bold" />
+                    </td>
+                    <td class="py-3 px-3">
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${r.activo ? 'bg-emerald-100 text-emerald-800' : 'bg-red-100 text-red-800'}">
+                        ${r.activo ? 'Activa' : 'Inactiva'}
+                      </span>
+                    </td>
+                    <td class="py-3 px-3 text-right space-x-1">
+                      <button onclick="adminToggleReward('${r.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-stone-100 hover:bg-stone-200">
+                        ${r.activo ? 'Desactivar' : 'Activar'}
+                      </button>
+                      <button onclick="adminDeleteReward('${r.id}')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-red-100 text-red-700 hover:bg-red-200">
+                        Eliminar
+                      </button>
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function adminAddReward(e) {
+      e.preventDefault();
+      const titulo = document.getElementById('adm-r-tit').value.trim();
+      const categoria = document.getElementById('adm-r-cat').value.trim();
+      const costoPuntos = parseInt(document.getElementById('adm-r-pts').value, 10) || 50;
+      const stock = parseInt(document.getElementById('adm-r-stk').value, 10) || 10;
+
+      DB.rewards.push({
+        id: 'rew-' + Date.now(),
+        titulo,
+        descripcion: 'Beneficio ecológico disponible en Puntos GIRA autorizados.',
+        costoPuntos,
+        stock,
+        categoria,
+        badge: 'Nuevo',
+        activo: true
+      });
+      addAuditLog('Administrador', 'CU26 - Recompensa agregada', `Agregó "${titulo}" (${costoPuntos} pts, stock: ${stock}).`);
+      saveDatabase();
+      showToast('Recompensa agregada al catálogo.', 'success');
+      renderApp();
+    }
+
+    function adminEditReward(id, field, value) {
+      const r = DB.rewards.find(item => item.id === id);
+      const num = parseInt(value, 10);
+      if (!r || isNaN(num) || num < 0) return;
+      r[field] = num;
+      addAuditLog('Administrador', field === 'stock' ? 'CU29 - Control stock' : 'CU27 - Modificar recompensa', `Actualizó ${field} de "${r.titulo}" a ${num}.`);
+      saveDatabase();
+      showToast(`Recompensa "${r.titulo}" actualizada.`, 'success');
+      renderApp();
+    }
+
+    function adminToggleReward(id) {
+      const r = DB.rewards.find(item => item.id === id);
+      if (!r) return;
+      r.activo = !r.activo;
+      addAuditLog('Administrador', 'CU28 - Estado recompensa', `${r.activo ? 'Activó' : 'Desactivó'} "${r.titulo}".`);
+      saveDatabase();
+      renderApp();
+    }
+
+    function adminDeleteReward(id) {
+      const idx = DB.rewards.findIndex(item => item.id === id);
+      if (idx === -1) return;
+      const removed = DB.rewards.splice(idx, 1)[0];
+      addAuditLog('Administrador', 'CU28 - Eliminar recompensa', `Eliminó "${removed.titulo}" del catálogo.`);
+      saveDatabase();
+      showToast(`Recompensa "${removed.titulo}" eliminada.`, 'info');
+      renderApp();
+    }
+
+    // CU33: Supervisar Canjes
+    function renderAdminRedemptions() {
+      return `
+        <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+          <h2 class="text-xl font-black text-[#2A2823]">🎟️ Supervisión de Canjes (CU33)</h2>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-xs sm:text-sm">
+              <thead>
+                <tr class="border-b border-stone-200 text-stone-500 text-xs uppercase">
+                  <th class="py-3 px-3">Código Retiro</th>
+                  <th class="py-3 px-3">Ciudadano</th>
+                  <th class="py-3 px-3">Recompensa</th>
+                  <th class="py-3 px-3">Puntos</th>
+                  <th class="py-3 px-3">Fecha</th>
+                  <th class="py-3 px-3">Estado</th>
+                  <th class="py-3 px-3 text-right">Acción</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-stone-100">
+                ${DB.redemptions.map(r => `
+                  <tr>
+                    <td class="py-3 px-3 font-mono font-bold text-[#2E6B24]">${r.codigoRetiro}</td>
+                    <td class="py-3 px-3 font-semibold">${r.userNombre} (${r.userCedula})</td>
+                    <td class="py-3 px-3 font-bold">${r.rewardTitulo}</td>
+                    <td class="py-3 px-3 font-semibold">${r.puntosUsados} pts</td>
+                    <td class="py-3 px-3 text-xs text-stone-500">${r.fecha}</td>
+                    <td class="py-3 px-3">
+                      <span class="px-2.5 py-0.5 rounded-full text-xs font-bold ${r.estado === 'Entregado' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}">
+                        ${r.estado}
+                      </span>
+                    </td>
+                    <td class="py-3 px-3 text-right">
+                      ${r.estado !== 'Entregado' ? `
+                        <button onclick="markRedemptionDelivered('${r.id}')" class="bg-[#58A636] hover:bg-[#2E6B24] text-white text-xs font-extrabold px-3 py-1.5 rounded-xl">
+                          Marcar Entregado
+                        </button>
+                      ` : '<span class="text-xs text-stone-400">Verificado ✓</span>'}
+                    </td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    function markRedemptionDelivered(id) {
+      const r = DB.redemptions.find(item => item.id === id);
+      if (!r) return;
+      r.estado = 'Entregado';
+      addAuditLog('Administrador', 'CU33 - Canje supervisado', `Validó entrega física del canje ${r.codigoRetiro} (${r.rewardTitulo}).`);
+      saveDatabase();
+      showToast(`Canje ${r.codigoRetiro} marcado como Entregado.`, 'success');
+      renderApp();
+    }
+
+    // CU34: Consultar el historial de operaciones
+    function renderAdminAudit() {
+      return `
+        <div class="bg-white rounded-3xl p-5 sm:p-6 border border-[#E5E0CC] shadow-sm space-y-4">
+          <div class="flex items-center justify-between">
+            <div>
+              <h2 class="text-xl font-black text-[#2A2823]">📜 Historial Completo de Operaciones del Sistema (CU34)</h2>
+              <p class="text-xs text-stone-500">Auditoría cronológica de todas las acciones realizadas por ciudadanos, operadores y administradores.</p>
+            </div>
+            <span class="bg-[#FAF8F0] border border-[#E5E0CC] px-3 py-1.5 rounded-full text-xs font-bold">${DB.auditLogs.length} eventos</span>
+          </div>
+
+          <div class="space-y-2 max-h-[500px] overflow-y-auto custom-scroll pr-1">
+            ${DB.auditLogs.map(log => `
+              <div class="p-3.5 rounded-2xl bg-[#FAF8F0] border border-[#E5E0CC] flex flex-wrap items-start justify-between gap-2 text-xs">
+                <div class="space-y-0.5">
+                  <div class="flex items-center gap-2">
+                    <span class="font-extrabold text-[#2E6B24]">${log.accion}</span>
+                    <span class="text-stone-400">•</span>
+                    <span class="font-bold text-[#2A2823]">${log.actor}</span>
+                  </div>
+                  <p class="text-stone-600">${log.detalle}</p>
+                </div>
+                <span class="font-mono text-[11px] text-stone-500 shrink-0">${log.fecha}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      `;
+    }
+
+    // Inicialización al cargar la ventana
+    window.onload = function () {
+      renderApp();
+    };
+  </script>
+</body>
+</html>

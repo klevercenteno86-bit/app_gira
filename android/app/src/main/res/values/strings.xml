@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">App GIRA</string>
+    <string name="title_activity_main">App GIRA</string>
+    <string name="package_name">ec.gira.recicla</string>
+    <string name="custom_url_scheme">ec.gira.recicla</string>
+</resources>
